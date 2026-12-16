@@ -1,0 +1,28 @@
+# Python bytecode & test caches
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+*.egg-info/
+
+# Runtime bidirectional telemetry logs, OEM flash dumps & temporary debug captures
+captures/
+SESSION_EXPORT.md
+*.log
+*.zip
+br.txt
+wl.txt
+boat_log.txt
+bt_all.txt
+bt_att.txt
+cfa_rf.txt
+cfa_att.txt
+bu.txt
+pkg.txt
+apk_list.txt
+bt/
+bw/
+fogg/
+znp/
+*.tmp
+.DS_Store
