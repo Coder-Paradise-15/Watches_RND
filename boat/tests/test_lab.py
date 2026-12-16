@@ -9,6 +9,7 @@ import struct
 import tempfile
 import threading
 import unittest
+import urllib.error
 import urllib.request
 import zipfile
 from datetime import datetime
@@ -257,6 +258,9 @@ class TestMockWatchAndServer(unittest.TestCase):
                     self.assertIn('data-tab="discharge"', ui_html)
                     self.assertIn('id="tab-discharge"', ui_html)
                     self.assertIn('id="btnWfQuickDownload"', ui_html)
+                    self.assertIn('id="rcspLocalBinInput"', ui_html)
+                    self.assertIn('id="btnRcspUploadLocalBin"', ui_html)
+                    self.assertIn("/api/rcsp/prepare_bin_upload", ui_html)
                     self.assertIn("upgradeCustomThemedDropdowns", ui_html)
                     self.assertIn("cselect-menu", ui_html)
                     self.assertIn('value="green_charge"', ui_html)
@@ -620,6 +624,69 @@ class TestMockWatchAndServer(unittest.TestCase):
                     self.assertEqual(qplan["quantize_step"], 16)
                     self.assertTrue(qplan["resfs_crc16_hex"].startswith("0x"))
                     self.assertEqual(qplan["resfs_size"], len(base64.b64decode(qplan["resfs_b64"])))
+
+                # Validate raw .bin and .zip extraction via /api/rcsp/prepare_bin_upload
+                prep_raw = urllib.request.Request(
+                    f"{base}/api/rcsp/prepare_bin_upload",
+                    data=json.dumps(
+                        {
+                            "filename": "custom_watch4.bin",
+                            "file_b64": base64.b64encode(built_bin).decode("ascii"),
+                        }
+                    ).encode("utf-8"),
+                    headers={"Content-Type": "application/json"},
+                    method="POST",
+                )
+                with urllib.request.urlopen(prep_raw) as resp:
+                    pr_res = json.loads(resp.read().decode("utf-8"))
+                    self.assertTrue(pr_res["ok"])
+                    self.assertFalse(pr_res["from_zip"])
+                    self.assertEqual(pr_res["entry_name"], "custom_watch4.bin")
+                    self.assertEqual(pr_res["resfs_size"], len(built_bin))
+                    self.assertEqual(base64.b64decode(pr_res["bin_b64"]), built_bin)
+
+                z_buf = io.BytesIO()
+                with zipfile.ZipFile(z_buf, "w") as zf:
+                    zf.writestr("README.txt", "probe readme")
+                    zf.writestr("WATCH4_probe_progress.bin", built_bin)
+                z_bytes = z_buf.getvalue()
+                prep_zip = urllib.request.Request(
+                    f"{base}/api/rcsp/prepare_bin_upload",
+                    data=json.dumps(
+                        {
+                            "filename": "watch4_progress_charging_suite.zip",
+                            "file_b64": base64.b64encode(z_bytes).decode("ascii"),
+                        }
+                    ).encode("utf-8"),
+                    headers={"Content-Type": "application/json"},
+                    method="POST",
+                )
+                with urllib.request.urlopen(prep_zip) as resp:
+                    pz_res = json.loads(resp.read().decode("utf-8"))
+                    self.assertTrue(pz_res["ok"])
+                    self.assertTrue(pz_res["from_zip"])
+                    self.assertEqual(pz_res["entry_name"], "WATCH4_probe_progress.bin")
+                    self.assertEqual(base64.b64decode(pz_res["bin_b64"]), built_bin)
+
+                for bad_name, bad_payload in [
+                    ("trunc.zip", z_bytes[:-2]),
+                    ("JL.bin", built_bin),
+                    ("bad.bin", b"NOT_RESFS_" * 100),
+                ]:
+                    bad_req = urllib.request.Request(
+                        f"{base}/api/rcsp/prepare_bin_upload",
+                        data=json.dumps(
+                            {
+                                "filename": bad_name,
+                                "file_b64": base64.b64encode(bad_payload).decode("ascii"),
+                            }
+                        ).encode("utf-8"),
+                        headers={"Content-Type": "application/json"},
+                        method="POST",
+                    )
+                    with self.assertRaises(urllib.error.HTTPError) as ctx_err:
+                        urllib.request.urlopen(bad_req)
+                    self.assertEqual(ctx_err.exception.code, 400)
             finally:
                 httpd.shutdown()
                 httpd.server_close()

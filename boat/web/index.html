@@ -1233,6 +1233,14 @@ python -m boat_lab serve --port 8765</pre>
         <button id="btnRcspRestoreWatch4" class="btn">Restore `/WATCH4.bin` Backup</button>
         <button id="btnRcspDeleteWatch5" class="btn danger" title="Safely delete leftover /WATCH5 (6th slot) without changing your /WATCH4 upload target">Delete `/WATCH5` (Fix 6th Slot)</button>
       </div>
+      <div style="margin-top:10px;padding:10px;border:1px solid #334155;border-radius:10px;background:#0f172a;">
+        <label for="rcspLocalBinInput">Local Watchface `.bin` or `.zip` (RCSP `§13` Direct Flash to Selected Target)</label>
+        <input id="rcspLocalBinInput" type="file" accept=".bin,.zip">
+        <div id="rcspLocalBinInfo" class="muted small" style="margin-top:6px;">No local `.bin`/`.zip` loaded (accepts `.bin` or `watch4_progress_charging_suite.zip`).</div>
+        <div class="row" style="margin-top:8px;">
+          <button id="btnRcspUploadLocalBin" class="btn primary" disabled>Upload Local `.bin`/`.zip` via RCSP `§13`</button>
+        </div>
+      </div>
       <progress id="rcspUploadBar" value="0" max="100" style="width:100%;margin-top:8px;height:12px;"></progress>
       <div id="rcspUploadStatus" class="muted small" style="margin-top:6px;">RCSP §13 idle.</div>
     </div>
@@ -1366,6 +1374,8 @@ python -m boat_lab serve --port 8765</pre>
     rcspActionBusy: false,
     rcspAuthedRx: null,
     rcspBulkTransfer: false,
+    rcspLocalPreparedBytes: null,
+    rcspLocalPreparedMeta: null,
     rcspFiles: [],
     subscribedChars: new WeakSet(),
     boundGattDevices: new WeakSet(),
@@ -5841,6 +5851,64 @@ python -m boat_lab serve --port 8765</pre>
       debugLog("ERR", "RCSP_UP", err.message);
     } finally {
       btn.disabled = false;
+    }
+  });
+
+  document.getElementById("rcspLocalBinInput").addEventListener("change", async (ev) => {
+    const infoEl = document.getElementById("rcspLocalBinInfo");
+    const upBtn = document.getElementById("btnRcspUploadLocalBin");
+    const file = ev.target.files?.[0];
+    state.rcspLocalPreparedBytes = null;
+    state.rcspLocalPreparedMeta = null;
+    upBtn.disabled = true;
+    if (!file) {
+      infoEl.textContent = "No local `.bin`/`.zip` loaded (accepts `.bin` or `watch4_progress_charging_suite.zip`).";
+      return;
+    }
+    try {
+      if (!state.backendOnline) throw new Error("Requires Python backend running (`python -m boat_lab serve`)");
+      infoEl.textContent = `Validating ${file.name} (${file.size}B)...`;
+      const buf = await file.arrayBuffer();
+      const resp = await apiFetch("/api/rcsp/prepare_bin_upload", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          filename: file.name,
+          file_b64: arrayBufferToBase64(buf),
+        }),
+      });
+      state.rcspLocalPreparedBytes = base64ToUint8Array(resp.bin_b64);
+      state.rcspLocalPreparedMeta = resp;
+      upBtn.disabled = false;
+      const styTag = (resp.sty_strings || []).slice(0, 8).join(", ") || "none";
+      const srcTag = resp.from_zip ? `zip→${resp.entry_name}` : resp.entry_name;
+      infoEl.textContent = `Ready: ${srcTag} (${resp.resfs_size}B, crc=${resp.resfs_crc16_hex}, ${resp.header_crc_self_match}) | sty=[${styTag}]`;
+      debugLog("INFO", "RCSP_UP", `Local file ready: ${srcTag} (${resp.resfs_size}B, crc=${resp.resfs_crc16_hex})`);
+    } catch (err) {
+      infoEl.textContent = `Validation failed: ${err.message}`;
+      debugLog("ERR", "RCSP_UP", `Local file error (${file.name}): ${err.message}`);
+    }
+  });
+
+  document.getElementById("btnRcspUploadLocalBin").addEventListener("click", async () => {
+    const statEl = document.getElementById("rcspUploadStatus");
+    const btn = document.getElementById("btnRcspUploadLocalBin");
+    if (!state.rcspLocalPreparedBytes || !state.rcspLocalPreparedMeta) {
+      statEl.textContent = "Select a valid `.bin` or `.zip` watchface first.";
+      return;
+    }
+    btn.disabled = true;
+    try {
+      const { path } = normalizeSafeWatchPath(document.getElementById("rcspUploadPath").value);
+      const meta = state.rcspLocalPreparedMeta;
+      debugLog("INFO", "RCSP_UP", `Flashing local ${meta.entry_name} (${meta.resfs_size}B, crc=${meta.resfs_crc16_hex}) to ${path}...`);
+      const res = await uploadFileViaRcspSection13(path, state.rcspLocalPreparedBytes, { deleteFirst: true, activateAfter: true });
+      statEl.textContent = `${res.chkTxt}${res.selTxt} (${meta.entry_name}, crc=${meta.resfs_crc16_hex})`;
+    } catch (err) {
+      statEl.textContent = `Local upload error: ${err.message}`;
+      debugLog("ERR", "RCSP_UP", err.message);
+    } finally {
+      btn.disabled = !state.rcspLocalPreparedBytes;
     }
   });
 

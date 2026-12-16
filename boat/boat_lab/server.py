@@ -4,12 +4,14 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import io
 import json
 import re
 import signal
 import sys
 import threading
 import uuid
+import zipfile
 from collections import deque
 from datetime import datetime
 from http import HTTPStatus
@@ -19,7 +21,13 @@ from typing import Any, Deque, Dict, List, Optional, Tuple
 from urllib.parse import parse_qs, urlsplit
 
 from .btsnoop import extract_att_events, parse_capture_bytes, summarize_att_handles
-from .jieli_wf import analyze_flash_dir, analyze_wmem_bytes, build_custom_watchface_from_template
+from .jieli_wf import (
+    analyze_flash_dir,
+    analyze_resfs_watchface,
+    analyze_wmem_bytes,
+    build_custom_watchface_from_template,
+    inspect_sty_widgets,
+)
 from .kaha import (
     build_send_image_upload,
     build_watchface_bin_upload,
@@ -94,6 +102,92 @@ def _summarize_debug_hex(hex_text: str) -> Tuple[int, str]:
         ascii_text = "".join(chr(b) if 32 <= b < 127 else "." for b in raw[:48])
         parts.append(f'ascii="{ascii_text}"')
     return len(raw), " | ".join(parts)
+
+
+_SYSTEM_RCSP_BIN_NAMES = {"JL.BIN", "SIDEBAR.BIN", "FONT.BIN", "WMEM.BIN", "JL", "SIDEBAR", "FONT"}
+
+
+def _extract_and_validate_watchface_bin(
+    raw_bytes: bytes,
+    source_name: str,
+    preferred_entry: str = "",
+) -> Dict[str, Any]:
+    """Validate a local ResFS `.bin` (or extract the watchface `.bin` from a `.zip`) for safe `/WATCH4` flashing."""
+    if not raw_bytes or len(raw_bytes) > 8 * 1024 * 1024:
+        raise ValueError("Uploaded file is empty or exceeds 8 MB limit")
+
+    clean_src = Path(source_name or "watchface.bin").name
+    from_zip = raw_bytes[:4] == b"PK\x03\x04" or clean_src.lower().endswith(".zip")
+    entry_name = clean_src
+    available_bins: List[str] = []
+
+    if from_zip:
+        try:
+            with zipfile.ZipFile(io.BytesIO(raw_bytes)) as zf:
+                bins = [
+                    info.filename
+                    for info in zf.infolist()
+                    if not info.is_dir()
+                    and not info.filename.startswith("__MACOSX/")
+                    and not Path(info.filename).name.startswith("._")
+                    and info.filename.lower().endswith(".bin")
+                ]
+                if not bins:
+                    raise ValueError(f"No .bin watchface found inside ZIP '{clean_src}'")
+                available_bins = [Path(n).name for n in bins]
+                pref = Path(preferred_entry).name.lower() if preferred_entry else ""
+                chosen = next((n for n in bins if pref and Path(n).name.lower() == pref), "")
+                if not chosen:
+                    chosen = next((n for n in bins if "watch" in Path(n).name.lower()), bins[0])
+                entry_name = Path(chosen).name
+                bin_bytes = zf.read(chosen)
+        except (zipfile.BadZipFile, OSError, EOFError, RuntimeError) as exc:
+            raise ValueError(f"ZIP archive '{clean_src}' appears corrupted or truncated ({len(raw_bytes)}B): {exc}") from exc
+    else:
+        bin_bytes = raw_bytes
+
+    upper_name = entry_name.upper()
+    if upper_name in _SYSTEM_RCSP_BIN_NAMES or upper_name.startswith("JL"):
+        raise ValueError(f"Refusing system/restricted binary '{entry_name}' for watchface slot upload")
+    if len(bin_bytes) < 512 or len(bin_bytes) > 2 * 1024 * 1024:
+        raise ValueError(f"Watchface '{entry_name}' size ({len(bin_bytes)}B) is outside safe 512B..2MB slot range")
+
+    analysis = analyze_resfs_watchface(bin_bytes, label=entry_name, probe_rle=False)
+    if not analysis.get("matched"):
+        raise ValueError(f"'{entry_name}' is not a valid JieLi ResFS watchface container")
+    if analysis.get("header_crc_self_match") != "crc16_xmodem":
+        raise ValueError(f"'{entry_name}' failed ResFS header CRC16 check ({analysis.get('header_crc_self_match')})")
+    subfiles = analysis.get("subfiles") or []
+    if not subfiles or any(not sf.get("complete") for sf in subfiles):
+        raise ValueError(f"'{entry_name}' contains incomplete or truncated ResFS subfiles")
+
+    cont = parse_jieli_res_container(bin_bytes)
+    sty_strings: List[str] = []
+    for f in cont.get("files") or []:
+        if str(f.get("name", "")).lower().endswith(".sty"):
+            sty_slice = bin_bytes[f["offset"] : f["offset"] + f["size"]]
+            sty_strings = list(inspect_sty_widgets(sty_slice).get("strings") or [])
+            break
+
+    resfs_crc = crc16_xmodem(bin_bytes)
+    return {
+        "ok": True,
+        "source_name": clean_src,
+        "entry_name": entry_name,
+        "from_zip": from_zip,
+        "available_bins": available_bins,
+        "resfs_size": len(bin_bytes),
+        "resfs_crc16": resfs_crc,
+        "resfs_crc16_hex": f"0x{resfs_crc:04X}",
+        "header_crc_self_match": analysis.get("header_crc_self_match"),
+        "header_crc_body_match": analysis.get("header_crc_body_match"),
+        "subfiles": [
+            {"name": sf["name"], "size": sf["size"], "crc_self_match": sf.get("crc_self_match")}
+            for sf in subfiles
+        ],
+        "sty_strings": sty_strings,
+        "bin_b64": base64.b64encode(bin_bytes).decode("ascii"),
+    }
 
 
 class LabContext:
@@ -1030,6 +1124,23 @@ def _make_handler(ctx: LabContext):
                             "resfs": res_info,
                         },
                     )
+                    return
+
+                if path == "/api/rcsp/prepare_bin_upload":
+                    b64_clean = "".join(str(body.get("file_b64") or body.get("bin_b64") or "").split())
+                    if not b64_clean:
+                        raise ValueError("Provide file_b64 (.bin or .zip)")
+                    raw_file = base64.b64decode(b64_clean, validate=True)
+                    src_name = str(body.get("filename", "watchface.bin")).strip() or "watchface.bin"
+                    pref_entry = str(body.get("preferred_entry", "")).strip()
+                    prepared = _extract_and_validate_watchface_bin(raw_file, src_name, pref_entry)
+                    ctx.emit_debug(
+                        "INFO",
+                        "RCSP_UP",
+                        f"Prepared {prepared['entry_name']} ({prepared['resfs_size']}B, crc={prepared['resfs_crc16_hex']}, "
+                        f"zip={prepared['from_zip']}, strings={prepared['sty_strings'][:10]})",
+                    )
+                    self._send_json(HTTPStatus.OK, prepared)
                     return
 
                 self._send_json(HTTPStatus.NOT_FOUND, {"error": f"Unknown route: {path}"})
