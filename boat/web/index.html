@@ -150,6 +150,162 @@
     background: #0b1222;
     color: var(--text);
   }
+  .cselect {
+    position: relative;
+    width: 100%;
+    min-width: 0;
+    font-family: var(--sans);
+  }
+  .cselect.open { z-index: 1200; }
+  .cselect-native {
+    position: absolute !important;
+    opacity: 0 !important;
+    pointer-events: none !important;
+    width: 0 !important;
+    height: 0 !important;
+    padding: 0 !important;
+    border: 0 !important;
+    overflow: hidden !important;
+  }
+  .cselect-trigger {
+    width: 100%;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    text-align: left;
+    padding: 10px 12px;
+    border-radius: 10px;
+    border: 1px solid #1e3a5f;
+    background: linear-gradient(180deg, #101b32 0%, #09101f 100%);
+    color: var(--text);
+    box-shadow: inset 0 1px 0 rgba(56, 189, 248, 0.14);
+    cursor: pointer;
+    font-family: var(--sans);
+    transition: border-color 0.16s ease, box-shadow 0.16s ease;
+  }
+  .cselect.open .cselect-trigger,
+  .cselect-trigger:focus {
+    outline: none;
+    border-color: #22d3ee;
+    box-shadow: 0 0 0 3px rgba(34, 211, 238, 0.18), inset 0 1px 0 rgba(34, 211, 238, 0.22);
+  }
+  .cselect-label {
+    flex: 1 1 auto;
+    min-width: 0;
+  }
+  .cselect-title {
+    display: block;
+    font-size: 0.85rem;
+    font-weight: 600;
+    color: #e2e8f0;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .cselect-sub {
+    display: block;
+    font-size: 0.72rem;
+    color: #7dd3fc;
+    margin-top: 2px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .cselect-arrow {
+    flex: 0 0 auto;
+    width: 16px;
+    height: 16px;
+    color: #22d3ee;
+    transition: transform 0.18s ease;
+  }
+  .cselect.open .cselect-arrow { transform: rotate(180deg); }
+  .cselect-menu {
+    display: none;
+    position: absolute;
+    left: 0;
+    right: 0;
+    top: calc(100% + 6px);
+    max-height: 290px;
+    overflow-y: auto;
+    padding: 6px;
+    border-radius: 12px;
+    background: linear-gradient(180deg, #0c1528 0%, #070c18 100%);
+    border: 1px solid #22d3ee66;
+    box-shadow: 0 16px 38px rgba(2, 6, 23, 0.92), 0 0 18px rgba(34, 211, 238, 0.16);
+    z-index: 1201;
+  }
+  .cselect.open .cselect-menu {
+    display: block;
+    animation: csPop 0.14s ease-out;
+  }
+  .cselect.dropup .cselect-menu {
+    top: auto;
+    bottom: calc(100% + 6px);
+  }
+  @keyframes csPop {
+    from { opacity: 0; transform: translateY(-4px); }
+    to { opacity: 1; transform: translateY(0); }
+  }
+  .cselect-opt {
+    width: 100%;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    text-align: left;
+    padding: 9px 10px;
+    margin-bottom: 4px;
+    border: 1px solid transparent;
+    border-left: 3px solid transparent;
+    border-radius: 9px;
+    background: rgba(15, 23, 42, 0.55);
+    color: var(--text);
+    cursor: pointer;
+    font-family: var(--sans);
+  }
+  .cselect-opt:last-child { margin-bottom: 0; }
+  .cselect-opt:hover {
+    background: rgba(30, 41, 59, 0.85);
+    border-color: #334155;
+  }
+  .cselect-opt.active {
+    background: linear-gradient(90deg, rgba(34, 211, 238, 0.18), rgba(14, 165, 233, 0.08));
+    border-color: rgba(34, 211, 238, 0.32);
+    border-left: 3px solid #22d3ee;
+  }
+  .cselect-opt-main {
+    display: block;
+    font-size: 0.84rem;
+    font-weight: 600;
+    color: #e2e8f0;
+  }
+  .cselect-opt.active .cselect-opt-main { color: #67e8f9; }
+  .cselect-opt-detail {
+    display: block;
+    font-size: 0.72rem;
+    color: #94a3b8;
+    margin-top: 2px;
+    font-family: var(--mono);
+  }
+  .cselect-check {
+    flex: 0 0 18px;
+    width: 18px;
+    height: 18px;
+    border-radius: 50%;
+    border: 1.5px solid #475569;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 0.72rem;
+    color: transparent;
+  }
+  .cselect-opt.active .cselect-check {
+    border-color: #22d3ee;
+    background: rgba(34, 211, 238, 0.22);
+    color: #22d3ee;
+    box-shadow: 0 0 8px rgba(34, 211, 238, 0.45);
+  }
   textarea { min-height: 76px; resize: vertical; }
   .row {
     display: flex;
@@ -6953,6 +7109,135 @@ python -m boat_lab serve --port 8765</pre>
   });
   document.getElementById("disTargetPct")?.addEventListener("change", refreshDischargerUi);
 
+  // ---------------- CUSTOM THEMED IN-PAGE DROPDOWN ENGINE ----------------
+  function splitOptionLabel(text) {
+    const raw = String(text || "").trim();
+    const idx = raw.indexOf(" (");
+    if (idx > 0 && raw.endsWith(")")) {
+      return { title: raw.slice(0, idx), detail: raw.slice(idx + 2, -1) };
+    }
+    return { title: raw, detail: "" };
+  }
+
+  function closeAllCustomDropdowns(exceptWrap = null) {
+    document.querySelectorAll(".cselect.open").forEach((w) => {
+      if (w !== exceptWrap) {
+        w.classList.remove("open", "dropup");
+        const trig = w.querySelector(".cselect-trigger");
+        if (trig) trig.setAttribute("aria-expanded", "false");
+      }
+    });
+  }
+
+  function syncCustomDropdown(sel) {
+    const wrap = sel?._cselectWrap;
+    if (!wrap) return;
+    const selectedOpt = sel.options[sel.selectedIndex] || sel.options[0];
+    const parsed = splitOptionLabel(selectedOpt ? selectedOpt.textContent : "");
+    const titleEl = wrap.querySelector(".cselect-title");
+    const subEl = wrap.querySelector(".cselect-sub");
+    if (titleEl) titleEl.textContent = parsed.title;
+    if (subEl) {
+      subEl.textContent = parsed.detail;
+      subEl.style.display = parsed.detail ? "block" : "none";
+    }
+    wrap.querySelectorAll(".cselect-opt").forEach((btn) => {
+      btn.classList.toggle("active", btn.dataset.val === sel.value);
+    });
+  }
+
+  function upgradeCustomThemedDropdowns() {
+    const nativeDesc = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value");
+    document.querySelectorAll("select").forEach((sel) => {
+      if (sel._cselectWrap) return;
+      const wrap = document.createElement("div");
+      wrap.className = "cselect";
+      const inlineStyle = sel.getAttribute("style");
+      if (inlineStyle) wrap.setAttribute("style", inlineStyle);
+      sel.parentNode.insertBefore(wrap, sel);
+      wrap.appendChild(sel);
+      sel.classList.add("cselect-native");
+      sel.tabIndex = -1;
+      sel.setAttribute("aria-hidden", "true");
+      sel._cselectWrap = wrap;
+
+      const trig = document.createElement("button");
+      trig.type = "button";
+      trig.className = "cselect-trigger";
+      trig.setAttribute("aria-haspopup", "listbox");
+      trig.setAttribute("aria-expanded", "false");
+      trig.innerHTML = `<span class="cselect-label"><span class="cselect-title"></span><span class="cselect-sub"></span></span><svg class="cselect-arrow" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>`;
+
+      const menu = document.createElement("div");
+      menu.className = "cselect-menu";
+      menu.setAttribute("role", "listbox");
+
+      const rebuildCustomOptions = () => {
+        menu.innerHTML = "";
+        Array.from(sel.options).forEach((opt) => {
+          const parsed = splitOptionLabel(opt.textContent);
+          const item = document.createElement("button");
+          item.type = "button";
+          item.className = "cselect-opt";
+          item.dataset.val = opt.value;
+          item.setAttribute("role", "option");
+          item.innerHTML = `<span style="flex:1 1 auto;min-width:0;"><span class="cselect-opt-main">${esc(parsed.title)}</span>${parsed.detail ? `<span class="cselect-opt-detail">${esc(parsed.detail)}</span>` : ""}</span><span class="cselect-check">✓</span>`;
+          item.addEventListener("click", (ev) => {
+            ev.stopPropagation();
+            const changed = sel.value !== opt.value;
+            nativeDesc.set.call(sel, opt.value);
+            syncCustomDropdown(sel);
+            closeAllCustomDropdowns();
+            if (changed) sel.dispatchEvent(new Event("change", { bubbles: true }));
+          });
+          menu.appendChild(item);
+        });
+        syncCustomDropdown(sel);
+      };
+
+      rebuildCustomOptions();
+      if (typeof MutationObserver === "function") {
+        const obs = new MutationObserver(() => rebuildCustomOptions());
+        obs.observe(sel, { childList: true });
+      }
+
+      trig.addEventListener("click", (ev) => {
+        ev.stopPropagation();
+        const willOpen = !wrap.classList.contains("open");
+        closeAllCustomDropdowns(willOpen ? wrap : null);
+        if (willOpen) {
+          const rect = trig.getBoundingClientRect();
+          wrap.classList.toggle("dropup", rect.bottom + 260 > window.innerHeight && rect.top > 240);
+          wrap.classList.add("open");
+          trig.setAttribute("aria-expanded", "true");
+        } else {
+          wrap.classList.remove("open", "dropup");
+          trig.setAttribute("aria-expanded", "false");
+        }
+      });
+
+      Object.defineProperty(sel, "value", {
+        configurable: true,
+        get() { return nativeDesc.get.call(sel); },
+        set(v) {
+          nativeDesc.set.call(sel, v);
+          syncCustomDropdown(sel);
+        },
+      });
+      sel.addEventListener("change", () => syncCustomDropdown(sel));
+
+      wrap.appendChild(trig);
+      wrap.appendChild(menu);
+      syncCustomDropdown(sel);
+    });
+
+    document.addEventListener("click", () => closeAllCustomDropdowns());
+    document.addEventListener("keydown", (ev) => {
+      if (ev.key === "Escape") closeAllCustomDropdowns();
+    });
+  }
+
+  upgradeCustomThemedDropdowns();
   renderStudioCanvas();
   renderTelemetryDashboard();
   refreshDischargerUi();

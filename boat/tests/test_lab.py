@@ -254,6 +254,8 @@ class TestMockWatchAndServer(unittest.TestCase):
                     self.assertIn('data-tab="discharge"', ui_html)
                     self.assertIn('id="tab-discharge"', ui_html)
                     self.assertIn('id="btnWfQuickDownload"', ui_html)
+                    self.assertIn("upgradeCustomThemedDropdowns", ui_html)
+                    self.assertIn("cselect-menu", ui_html)
                     self.assertIn("240 × 240 Watchface Designer (KaHa Ready)", ui_html)
                     for redacted_tok in ("_" + "D3AD", "WA" + "49"):
                         self.assertNotIn(redacted_tok, ui_html)
