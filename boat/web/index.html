@@ -971,6 +971,7 @@ python -m boat_lab serve --port 8765</pre>
               <label for="wfBezelPalette">Custom Theme Palette</label>
               <select id="wfBezelPalette">
                 <option value="blue_alert" selected>Neon Blue Alert (&gt;25% Blue · &lt;25% Yellow · &lt;20% Orange · &lt;10% Red)</option>
+                <option value="green_charge">All-Green Charging Suite (1% #043915 Deep Forest → 100% #B8FFCA Light Mint)</option>
                 <option value="spectrum">Aurora 10-Color Spectrum (Red → Cyan → Violet)</option>
               </select>
             </div>
@@ -3230,6 +3231,25 @@ python -m boat_lab serve --port 8765</pre>
   const BEZEL_6_BLUE_COLORS = [
     "#ef4444", "#facc15", "#00ccff", "#00ccff", "#00ccff", "#00ccff",
   ];
+  const GREEN_CHARGE_STOPS = [
+    [1, [4, 57, 21]], [15, [9, 95, 35]], [30, [10, 107, 41]], [45, [18, 161, 66]],
+    [60, [30, 215, 96]], [75, [57, 255, 20]], [90, [124, 255, 107]], [100, [184, 255, 202]],
+  ];
+  function greenChargeRgbAt(pct) {
+    const p = Math.max(1, Math.min(100, Number(pct) || 1));
+    for (let i = 0; i < GREEN_CHARGE_STOPS.length - 1; i++) {
+      const [p0, c0] = GREEN_CHARGE_STOPS[i];
+      const [p1, c1] = GREEN_CHARGE_STOPS[i + 1];
+      if (p <= p1) {
+        const t = (p - p0) / Math.max(1e-6, p1 - p0);
+        return `rgb(${Math.round(c0[0] + (c1[0] - c0[0]) * t)}, ${Math.round(c0[1] + (c1[1] - c0[1]) * t)}, ${Math.round(c0[2] + (c1[2] - c0[2]) * t)})`;
+      }
+    }
+    const last = GREEN_CHARGE_STOPS[GREEN_CHARGE_STOPS.length - 1][1];
+    return `rgb(${last[0]}, ${last[1]}, ${last[2]})`;
+  }
+  const BEZEL_10_GREEN_COLORS = Array.from({ length: 10 }, (_, i) => greenChargeRgbAt((i + 0.5) * 10));
+  const BEZEL_6_GREEN_COLORS = [0, 2, 4, 6, 8, 9].map((i) => BEZEL_10_GREEN_COLORS[i]);
 
   function drawBoltIcon(ctx, cx, cy, colorA, colorB) {
     ctx.save();
@@ -3324,19 +3344,23 @@ python -m boat_lab serve --port 8765</pre>
       const litBoxes = (isProgressArc || isWatch2Ring || isWatch2Live || isWatch2Vernier || isWatch3Num)
         ? (isWatch2Live ? 10 : (clamped / 10))
         : ((bezelLayers === 6 && bezelSegs === 10) ? [1, 2, 4, 6, 8, 10][fwIdx] : (fwIdx + 1));
-      const pal = bezelPalette === "blue_alert" ? BEZEL_10_BLUE_COLORS : BEZEL_10_COLORS;
+      const pal = bezelPalette === "blue_alert"
+        ? BEZEL_10_BLUE_COLORS
+        : (bezelPalette === "green_charge" ? BEZEL_10_GREEN_COLORS : BEZEL_10_COLORS);
       const vSec = Math.min(9, Math.floor(clamped / 10));
       const layerColor = isWatch2Vernier
-        ? (bezelPalette === "blue_alert" ? BEZEL_10_BLUE_COLORS[vSec] : BEZEL_10_COLORS[vSec])
+        ? pal[vSec]
         : ((isProgressArc || isWatch2Ring || isWatch2Live || isWatch3Num)
-          ? (bezelPalette === "blue_alert" ? "#00ccff" : accent)
+          ? (bezelPalette === "green_charge" ? "#39ff14" : (bezelPalette === "blue_alert" ? "#00ccff" : accent))
           : (bezelLayers === 10
             ? pal[fwIdx]
             : (bezelPalette === "blue_alert"
               ? BEZEL_6_BLUE_COLORS[fwIdx]
-              : (fwIdx === 0 ? "#ef4444" : (fwIdx === 1 ? "#f97316" : (fwIdx === 5 ? "#22c55e" : accent))))));
-      if (mode === "battery" || bezelPalette === "blue_alert") {
-        mainColor = mode === "charging" ? "#22c55e" : layerColor;
+              : (bezelPalette === "green_charge"
+                ? BEZEL_6_GREEN_COLORS[fwIdx]
+                : (fwIdx === 0 ? "#ef4444" : (fwIdx === 1 ? "#f97316" : (fwIdx === 5 ? "#22c55e" : accent)))))));
+      if (mode === "battery" || bezelPalette === "blue_alert" || bezelPalette === "green_charge") {
+        mainColor = (mode === "charging" || bezelPalette === "green_charge") ? (bezelPalette === "green_charge" ? greenChargeRgbAt(Math.max(1, clamped)) : "#22c55e") : layerColor;
       }
       if (trackOnly && !isWatch2Live) {
         if (opts.animMode === "progress_arc" || isWatch3Num) {
@@ -3366,8 +3390,8 @@ python -m boat_lab serve --port 8765</pre>
         const vernierTrackPalette = ["#4c1818", "#54280c", "#4c4010", "#103c4c"];
         const vernierRadius = isWatch2Vernier ? 110.2 : 111;
         const trackColor = isWatch2Vernier
-          ? (bezelPalette === "blue_alert" ? vernierTrackPalette[Math.min(3, vSec)] : "#383c44")
-          : "rgba(96, 112, 132, 0.90)";
+          ? (bezelPalette === "green_charge" ? "#0a2c16" : (bezelPalette === "blue_alert" ? vernierTrackPalette[Math.min(3, vSec)] : "#383c44"))
+          : (bezelPalette === "green_charge" ? "rgba(10, 44, 22, 0.92)" : "rgba(96, 112, 132, 0.90)");
         ctx.beginPath();
         ctx.arc(cx, cy, vernierRadius, startAng, endAng);
         ctx.lineCap = isFullCircle ? "butt" : "round";
@@ -3376,13 +3400,29 @@ python -m boat_lab serve --port 8765</pre>
         ctx.stroke();
 
         // Active continuous progress rail inside the track groove
-        const railColor = mode === "charging" ? "#2dd4bf" : layerColor;
-        ctx.beginPath();
-        ctx.arc(cx, cy, vernierRadius, startAng, fillAng);
-        ctx.lineCap = isWatch2Vernier ? "round" : ((isFullCircle && litBoxes >= bezelLayers) ? "butt" : "round");
-        ctx.lineWidth = isWatch2Vernier ? 2.1 : 3.6;
-        ctx.strokeStyle = railColor;
-        ctx.stroke();
+        const railColor = (mode === "charging" && bezelPalette !== "green_charge") ? "#2dd4bf" : layerColor;
+        if (bezelPalette === "green_charge" && fillAng > startAng) {
+          const steps = Math.max(2, Math.round(clamped));
+          const sweep = (fillAng - startAng) / steps;
+          for (let s = 0; s < steps; s++) {
+            const a0 = startAng + s * sweep;
+            const a1 = startAng + (s + 1) * sweep + 0.008;
+            const pAt = ((s + 0.5) / steps) * clamped;
+            ctx.beginPath();
+            ctx.arc(cx, cy, vernierRadius, a0, Math.min(fillAng, a1));
+            ctx.lineCap = (s === 0 || s === steps - 1) && isWatch2Vernier ? "round" : "butt";
+            ctx.lineWidth = isWatch2Vernier ? 2.1 : 3.6;
+            ctx.strokeStyle = greenChargeRgbAt(Math.max(1, pAt));
+            ctx.stroke();
+          }
+        } else {
+          ctx.beginPath();
+          ctx.arc(cx, cy, vernierRadius, startAng, fillAng);
+          ctx.lineCap = isWatch2Vernier ? "round" : ((isFullCircle && litBoxes >= bezelLayers) ? "butt" : "round");
+          ctx.lineWidth = isWatch2Vernier ? 2.1 : 3.6;
+          ctx.strokeStyle = railColor;
+          ctx.stroke();
+        }
 
         if (!isWatch2Vernier && litBoxes < effSegs) {
           const tx = cx + Math.cos(fillAng) * 111;
@@ -3404,7 +3444,9 @@ python -m boat_lab serve --port 8765</pre>
           ctx.beginPath();
           ctx.arc(cx, cy, 111, a0, a1);
           ctx.lineWidth = lit ? 3.8 : 2.3;
-          ctx.strokeStyle = lit ? layerColor : "rgba(66, 78, 96, 0.78)";
+          ctx.strokeStyle = lit
+            ? (bezelPalette === "green_charge" ? greenChargeRgbAt(((i + 0.5) / segTotal) * 100) : layerColor)
+            : (bezelPalette === "green_charge" ? "rgba(10, 44, 22, 0.85)" : "rgba(66, 78, 96, 0.78)");
           ctx.stroke();
         }
       }
@@ -3715,7 +3757,9 @@ python -m boat_lab serve --port 8765</pre>
     if (!opts.forExport) {
       const cfgEl = document.getElementById("wfConfigSummary");
       if (cfgEl) {
-        const palLabel = bezelPalette === "blue_alert" ? "DischargingBlue" : "Spectrum";
+        const palLabel = bezelPalette === "blue_alert"
+          ? "DischargingBlue"
+          : (bezelPalette === "green_charge" ? "AllGreenCharge" : "Spectrum");
         cfgEl.textContent = `Active Config: ${bezelSpanDeg}° · ${layerSpec.label} · ${palLabel} · ${bezelStyle} · 3.6px slim beam`;
       }
     }

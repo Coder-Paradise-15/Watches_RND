@@ -21,6 +21,7 @@ from boat_lab.btsnoop import (
     summarize_att_handles,
 )
 from boat_lab.jieli_wf import (
+    BEZEL_10_GREEN_CHARGE_PALETTE,
     BEZEL_10_LAYER_PALETTE,
     _probe_rle_rows,
     analyze_flash_dir,
@@ -34,6 +35,7 @@ from boat_lab.jieli_wf import (
     decode_ru40_rle_to_rgba,
     encode_ru40_rle_blob,
     format_watchface_report,
+    green_charge_rgb_at,
     inspect_sty_widgets,
     pack_resfs_container,
     pack_ru40_single,
@@ -256,6 +258,8 @@ class TestMockWatchAndServer(unittest.TestCase):
                     self.assertIn('id="btnWfQuickDownload"', ui_html)
                     self.assertIn("upgradeCustomThemedDropdowns", ui_html)
                     self.assertIn("cselect-menu", ui_html)
+                    self.assertIn('value="green_charge"', ui_html)
+                    self.assertIn("greenChargeRgbAt", ui_html)
                     self.assertIn("240 × 240 Watchface Designer (KaHa Ready)", ui_html)
                     for redacted_tok in ("_" + "D3AD", "WA" + "49"):
                         self.assertNotIn(redacted_tok, ui_html)
@@ -1534,6 +1538,114 @@ class TestRcspProtocol(unittest.TestCase):
                 # Verify slim beam does not bleed wide inside r=105.5 (x=14, y=120)
                 inner_off = ((120 - ay) * aw + (14 - ax)) * 4
                 self.assertEqual(lvl9_rgba[inner_off + 3], 0)
+
+    def test_green_charge_suite_spectrum_and_vernier(self) -> None:
+        self.assertEqual(len(BEZEL_10_GREEN_CHARGE_PALETTE), 10)
+        self.assertEqual(green_charge_rgb_at(1), (4, 57, 21))
+        self.assertEqual(green_charge_rgb_at(60), (30, 215, 96))
+        self.assertEqual(green_charge_rgb_at(75), (57, 255, 20))
+        self.assertEqual(green_charge_rgb_at(100), (184, 255, 202))
+
+        tpl_w2 = self._build_mock_watch2_template()
+        built_v = build_custom_watchface_from_template(
+            tpl_w2,
+            bytes(([5, 12, 24, 255] * 240) * 240),
+            prefix="watch4",
+            anim_mode="watch2_1pct_vernier",
+            bezel_palette="green_charge",
+            bezel_style="rail",
+            quantize_step=16,
+        )
+        self.assertEqual(built_v["bezel_palette"], "green_charge")
+        self.assertEqual(built_v["analysis"]["header_crc_self_match"], "crc16_xmodem")
+        cont_v = parse_jieli_res_container(built_v["bin"])
+        sub_v = {f["name"]: built_v["bin"][f["offset"] : f["offset"] + f["size"]] for f in cont_v["files"]}
+        imgs_v = analyze_ru40(sub_v["watch4.res"])["images"]
+        self.assertEqual(len(imgs_v), 68)
+
+        def _dec_w2(img_idx: int) -> bytes:
+            im = imgs_v[img_idx]
+            pix = sub_v["watch4.res"][int(im["pix_offset"], 16) : int(im["pix_offset"], 16) + int(im["pix_size"])]
+            return decode_ru40_rle_to_rgba(pix, 240, 240, 3)
+
+        rgba_o5 = _dec_w2(46 + 5)
+        rgba_t1 = _dec_w2(56 + 1)
+        rgba_t6 = _dec_w2(56 + 6)
+        rgba_100 = _dec_w2(66)
+
+        # Smooth 1%->100% green progression across 0/90/180/270/330 deg on the 100% cap
+        p0 = (10 * 240 + 120) * 4
+        p90 = (120 * 240 + 230) * 4
+        p180 = (230 * 240 + 120) * 4
+        p270 = (120 * 240 + 10) * 4
+        p330 = (24 * 240 + 65) * 4
+        for pt in (p0, p90, p180, p270, p330):
+            self.assertEqual(rgba_100[pt + 3], 255)
+            self.assertGreater(rgba_100[pt + 1], rgba_100[pt])
+        # Deep forest (0deg) -> emerald (180deg) -> neon green (270deg) -> light mint (330deg)
+        self.assertLess(rgba_100[p0 + 1], 90)
+        self.assertGreater(rgba_100[p180 + 1], rgba_100[p0 + 1] + 90)
+        self.assertGreater(rgba_100[p270 + 1], 210)
+        self.assertLess(rgba_100[p270], 85)
+        self.assertGreater(rgba_100[p330], 100)
+        self.assertGreater(rgba_100[p330 + 1], 210)
+        self.assertGreater(rgba_100[p330 + 2], 95)
+
+        # ONES='5' active green around 225deg (~62.5%) vs dark forest track (#0A2C16) around 245deg
+        p225 = (198 * 240 + 41) * 4
+        p245 = (166 * 240 + 19) * 4
+        self.assertEqual(rgba_t6[p225 + 3], 0)
+        self.assertEqual(rgba_o5[p245 + 3], 255)
+        self.assertGreater(rgba_o5[p225 + 1], rgba_o5[p225] + 120)
+        self.assertGreater(rgba_o5[p225 + 1], rgba_o5[p225 + 2] + 90)
+        self.assertLess(rgba_o5[p245 + 1], 70)
+        self.assertGreater(rgba_o5[p225 + 1] - rgba_o5[p245 + 1], 140)
+
+        # TENS='1' active deep forest green around 30deg vs outer dark groove wall
+        p30 = (24 * 240 + 174) * 4
+        self.assertEqual(rgba_t1[p30 + 3], 255)
+        self.assertGreater(rgba_t1[p30 + 1], rgba_t1[p30] + 35)
+        self.assertGreater(rgba_t1[p30 + 1], rgba_t1[p30 + 2] + 20)
+
+        # Also verify live_battery_ring 10-layer mode with bezel_palette="green_charge"
+        tpl_w3, _w3_sty, _w3_res = self._build_mock_watch3_template()
+        ax, ay, aw, ah = compute_arch_bounds(360)
+        built3 = build_custom_watchface_from_template(
+            tpl_w3,
+            bytes(([5, 12, 24, 255] * 240) * 240),
+            prefix="watch4",
+            anim_mode="live_battery_ring",
+            bezel_span_deg=360,
+            bezel_style="boxes",
+            bezel_layers=10,
+            bezel_palette="green_charge",
+            quantize_step=16,
+        )
+        self.assertEqual(built3["bezel_palette"], "green_charge")
+        cont3 = parse_jieli_res_container(built3["bin"])
+        sub3 = {f["name"]: built3["bin"][f["offset"] : f["offset"] + f["size"]] for f in cont3["files"]}
+        imgs3 = analyze_ru40(sub3["watch4.res"])["images"]
+        self.assertEqual(len(imgs3), 50)
+        means3 = []
+        for k in (0, 9):
+            im = imgs3[40 + k]
+            pix = sub3["watch4.res"][int(im["pix_offset"], 16) : int(im["pix_offset"], 16) + int(im["pix_size"])]
+            rgba = decode_ru40_rle_to_rgba(pix, aw, ah, 3)
+            lit = [p for p in range(0, len(rgba), 4) if rgba[p + 3] > 200]
+            self.assertGreater(len(lit), 0)
+            means3.append(
+                (
+                    sum(rgba[p] for p in lit) / len(lit),
+                    sum(rgba[p + 1] for p in lit) / len(lit),
+                    sum(rgba[p + 2] for p in lit) / len(lit),
+                )
+            )
+        # lvl 0 (Deep Forest) vs lvl 9 (Light Mint)
+        self.assertGreater(means3[0][1], means3[0][0] + 20)
+        self.assertLess(means3[0][1], 100)
+        self.assertGreater(means3[1][1], 210)
+        self.assertGreater(means3[1][0], 110)
+        self.assertGreater(means3[1][2], 130)
 
     def test_blue_alert_discharging_suite_thresholds(self) -> None:
         tpl, _w3_sty, _w3_res = self._build_mock_watch3_template()

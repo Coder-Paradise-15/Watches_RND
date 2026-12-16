@@ -826,7 +826,7 @@ def _make_handler(ctx: LabContext):
                     raw_segs = body.get("bezel_segs")
                     bezel_segs = int(raw_segs) if raw_segs in (6, 10, "6", "10") else bezel_layers
                     bezel_palette = str(body.get("bezel_palette", "blue_alert")).strip() or "blue_alert"
-                    if bezel_palette not in {"blue_alert", "spectrum"}:
+                    if bezel_palette not in {"blue_alert", "spectrum", "green_charge"}:
                         bezel_palette = "blue_alert"
                     live_numeric = bool(body.get("live_numeric", True))
 
