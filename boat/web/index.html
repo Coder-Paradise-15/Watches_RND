@@ -936,6 +936,7 @@ python -m boat_lab serve --port 8765</pre>
           <select id="wfAnimMode">
             <option value="watch2_1pct_vernier" selected>1% Dual-Layer Vernier Ring (WATCH2 · 22 Sprites · 0–100% 3.6°)</option>
             <option value="live_battery_ring">Top Battery Bezel (WATCH3 · 10-Seg Calibrated / 6L)</option>
+            <option value="charge_probe">Charging Action Probe (WATCH3 · 8 SDK Sources + 7-Frame Battery)</option>
             <option value="rotating_orbital">1-Hz Orbital Halo Arcs (WATCH · Hands-Free Globe)</option>
             <option value="static">Static Canvas Wallpaper Only</option>
           </select>
@@ -3704,6 +3705,66 @@ python -m boat_lab serve --port 8765</pre>
     ctx.fillText((label || "SYS:LUNAR").slice(0, isWatch2Any ? 8 : 10), 179, pillY + 3);
   }
 
+  function drawChargeProbeScene(ctx, mode, pct, accent, opts = {}) {
+    const forExport = Boolean(opts.forExport);
+    if (!state.wfSourceImage) {
+      const bg = ctx.createRadialGradient(120, 120, 8, 120, 120, 125);
+      bg.addColorStop(0, "#0b1a2d");
+      bg.addColorStop(0.7, "#050d1a");
+      bg.addColorStop(1, "#020409");
+      ctx.fillStyle = bg;
+      ctx.fillRect(0, 0, 240, 240);
+    } else {
+      ctx.fillStyle = "rgba(3, 8, 18, 0.68)";
+      ctx.fillRect(0, 0, 240, 240);
+    }
+
+    ctx.save();
+    ctx.textAlign = "center";
+    ctx.font = "bold 9px monospace";
+    ctx.fillStyle = "#7dd3fc";
+    ctx.fillText("CHG SOURCE PROBE", 120, 29);
+
+    const probes = [
+      ["charge", 52, 44, 22, 22],
+      ["chg", 88, 44, 22, 22],
+      ["power", 126, 44, 22, 22],
+      ["bat_chg", 162, 44, 22, 22],
+      ["bcharge", 52, 84, 22, 22],
+      ["vbat", 88, 84, 22, 22],
+      ["bstat", 126, 84, 22, 22],
+      ["charging", 162, 84, 22, 22],
+    ];
+    const isChg = mode === "charging";
+    for (const [lbl, x, y, pw, ph] of probes) {
+      if (!forExport) {
+        ctx.fillStyle = isChg ? "#22c55e" : "#ef4444";
+        ctx.fillRect(x + 1, y + 1, pw - 2, ph - 2);
+      }
+      ctx.strokeStyle = "#cbd5e1";
+      ctx.lineWidth = 1;
+      ctx.strokeRect(x + 0.5, y + 0.5, pw - 1, ph - 1);
+      ctx.fillStyle = "#e2e8f0";
+      ctx.font = "bold 8px monospace";
+      ctx.fillText(lbl, x + pw / 2, y + ph + 9);
+    }
+
+    const bx = 102, by = 126, bw = 36, bh = 24;
+    if (!forExport) {
+      const bat7Colors = ["#0ea5e9", "#38bdf8", "#facc15", "#f97316", "#a855f7", "#f8fafc", "#39ff14"];
+      const fIdx = isChg ? 6 : Math.min(5, Math.floor((Math.max(0, Math.min(100, pct)) * 6) / 101));
+      ctx.fillStyle = bat7Colors[fIdx];
+      ctx.fillRect(bx + 1, by + 1, bw - 2, bh - 2);
+    }
+    ctx.strokeStyle = "#cbd5e1";
+    ctx.lineWidth = 1;
+    ctx.strokeRect(bx + 0.5, by + 0.5, bw - 1, bh - 1);
+    ctx.fillStyle = "#fde047";
+    ctx.font = "bold 8.5px monospace";
+    ctx.fillText("bat[7]", bx + bw / 2, by + bh + 9);
+    ctx.restore();
+  }
+
   function renderStudioCanvas(opts = {}) {
     const canvas = document.getElementById("wfCanvas");
     const ctx = canvas.getContext("2d");
@@ -3751,7 +3812,9 @@ python -m boat_lab serve --port 8765</pre>
     }
 
     const liveDrawOpts = Boolean(opts.forExport) && (animMode === "live_battery_ring" || animMode === "watch3_solo_num" || animMode === "watch2_10seg_ring" || animMode === "progress_arc" || animMode === "progress_arc_solo" || animMode === "progress_arc_layout");
-    if (mode === "holo_globe") {
+    if (animMode === "charge_probe") {
+      drawChargeProbeScene(ctx, ringMode, batPct, accent, ringOpts);
+    } else if (mode === "holo_globe") {
       drawHoloGlobeScene(ctx, accent, label, ringMode, batPct, angleDeg, ringOpts);
     } else if (!state.wfSourceImage) {
       const grad = ctx.createLinearGradient(0, 0, w, h);
@@ -3764,7 +3827,7 @@ python -m boat_lab serve --port 8765</pre>
       drawPowerRing(ctx, ringMode, batPct, accent, liveDrawOpts, ringOpts);
     }
 
-    if (drawClock) {
+    if (drawClock && !(opts.forExport && animMode === "charge_probe")) {
       ctx.fillStyle = "rgba(0,0,0,0.48)";
       ctx.fillRect(46, 122, 148, 38);
       ctx.fillStyle = accent;
@@ -4237,7 +4300,7 @@ python -m boat_lab serve --port 8765</pre>
 
   if (animModeEl) {
     animModeEl.addEventListener("change", () => {
-      if (animModeEl.value === "live_battery_ring") setTemplateBoth("WATCH3.bin");
+      if (animModeEl.value === "live_battery_ring" || animModeEl.value === "charge_probe") setTemplateBoth("WATCH3.bin");
       else if (animModeEl.value === "watch2_1pct_vernier") setTemplateBoth("WATCH2.bin");
       else if (animModeEl.value === "rotating_orbital") setTemplateBoth("WATCH.bin");
       renderStudioCanvas();
@@ -4247,7 +4310,7 @@ python -m boat_lab serve --port 8765</pre>
     const syncFromTpl = (val) => {
       setTemplateBoth(val);
       if (animModeEl) {
-        if (val === "WATCH3.bin") animModeEl.value = "live_battery_ring";
+        if (val === "WATCH3.bin" && animModeEl.value !== "charge_probe") animModeEl.value = "live_battery_ring";
         else if (val === "WATCH2.bin") animModeEl.value = "watch2_1pct_vernier";
         else if (val === "WATCH.bin" && animModeEl.value !== "static") animModeEl.value = "rotating_orbital";
         else if (val === "WATCH1.bin") animModeEl.value = "static";

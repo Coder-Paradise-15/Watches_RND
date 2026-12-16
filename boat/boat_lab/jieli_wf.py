@@ -1918,6 +1918,115 @@ def patch_watch3_sty_add_battery_percent_number(
     return _clear_watch3_battery_pic_action(spliced) if clear_battery_pic else spliced
 
 
+CHARGE_PROBE_SPECS: Tuple[Tuple[str, int, int, int, int, int], ...] = (
+    ("charge", 52, 44, 22, 22, 2),
+    ("chg", 88, 44, 22, 22, 2),
+    ("power", 126, 44, 22, 22, 2),
+    ("bat_chg", 162, 44, 22, 22, 2),
+    ("bcharge", 52, 84, 22, 22, 2),
+    ("vbat", 88, 84, 22, 22, 2),
+    ("bstat", 126, 84, 22, 22, 2),
+    ("charging", 162, 84, 22, 22, 2),
+    ("battery", 102, 126, 36, 24, 7),
+)
+
+
+def _render_solid_probe_box_rgba(
+    w: int,
+    h: int,
+    fill_rgb: Tuple[int, int, int],
+    *,
+    border_rgb: Tuple[int, int, int] = (241, 245, 249),
+) -> bytes:
+    """Render a crisp bordered solid probe rectangle so every frame state reads unambiguously."""
+    out = bytearray(w * h * 4)
+    fr, fg, fb = fill_rgb
+    br, bg, bb = border_rgb
+    for py in range(h):
+        is_edge_y = py == 0 or py == h - 1
+        row_off = py * w * 4
+        for px in range(w):
+            off = row_off + px * 4
+            if is_edge_y or px == 0 or px == w - 1:
+                out[off], out[off + 1], out[off + 2], out[off + 3] = br, bg, bb, 255
+            else:
+                out[off], out[off + 1], out[off + 2], out[off + 3] = fr, fg, fb, 255
+    return bytes(out)
+
+
+def _splice_watch3_ui_pic_probe(
+    sty: bytes,
+    *,
+    inst_id: int,
+    action: str,
+    x: int,
+    y: int,
+    w: int,
+    h: int,
+    img_ids: Tuple[int, ...],
+) -> bytes:
+    """Append one 52B UI_PIC (0x08) widget right after WATCH3.sty's battery record."""
+    act_b = action.encode("ascii")[:8].ljust(8, b"\x00")
+    cnt = len(img_ids)
+
+    def _build() -> Tuple[int, Any]:
+        def _finalize(sibling_rel: int, tail_rel: int) -> Tuple[bytes, bytes, List[int]]:
+            list_rel = tail_rel + 36
+            ids_packed = struct.pack(f"<H{cnt}H", cnt, *img_ids)
+            pad_term = b"\xff\xff\x00\x00\xff\xff" if len(ids_packed) % 4 == 2 else b"\x00\x00\xff\xff"
+            tail0_rel = list_rel + len(ids_packed) + len(pad_term)
+            tail1_rel = tail0_rel + 4
+
+            ctrl_52 = bytearray(52)
+            ctrl_52[0:8] = b"\x08\x00\x01\x34\x00\xff\xff\xff"
+            ctrl_52[8:12] = bytes((inst_id & 0xFF, 0x20, 0x00, 0x04))
+            struct.pack_into("<I", ctrl_52, 12, 0x04000000 | tail_rel)
+            ctrl_52[16:24] = act_b
+            ctrl_52[24:36] = b"\x00\xff\x00\x00\x00\x00\x00\xff\x64\x00\xff\xff"
+            struct.pack_into("<I", ctrl_52, 36, 0x04000000 | list_rel)
+            struct.pack_into("<II", ctrl_52, 44, 0x04000000 | tail0_rel, 0x04000000 | tail1_rel)
+
+            data_36 = bytearray(36)
+            data_36[0:4] = b"\x01\x00\x00\xff"
+            data_36[4:20] = _norm_rect_bytes(x, y, w, h)
+            data_36[20:36] = b"\xff\xff\xff\x64\xff\xff\xff\xff\x00\x00\x00\x00\xff\xff\xff\x64"
+
+            tail_bytes = bytes(data_36) + ids_packed + pad_term + b"\x00\x00\xff\xff\x00\x00\xff\xff"
+            new_relocs = [sibling_rel + 12, sibling_rel + 36, sibling_rel + 44, sibling_rel + 48]
+            return bytes(ctrl_52), tail_bytes, new_relocs
+
+        return 52, _finalize
+
+    return _splice_watch3_sty_sibling(sty, _build)
+
+
+def patch_watch3_sty_for_charge_probe(
+    sty: bytes,
+    *,
+    rg_start_img_id: int = 47,
+    bat7_start_img_id: int = 49,
+) -> bytes:
+    """Inject 8 x 2-frame SDK charge-source UI_PIC probes + 1 x 7-frame 'battery' UI_PIC into WATCH3.sty."""
+    out = sty
+    for idx in range(len(CHARGE_PROBE_SPECS) - 1, -1, -1):
+        action, x, y, w, h, frames = CHARGE_PROBE_SPECS[idx]
+        if frames == 2:
+            img_ids: Tuple[int, ...] = (rg_start_img_id, rg_start_img_id + 1)
+        else:
+            img_ids = tuple(bat7_start_img_id + k for k in range(frames))
+        out = _splice_watch3_ui_pic_probe(
+            out,
+            inst_id=3 + idx,
+            action=action,
+            x=x,
+            y=y,
+            w=w,
+            h=h,
+            img_ids=img_ids,
+        )
+    return _clear_watch3_battery_pic_action(out)
+
+
 def patch_watch3_sty_for_progress_arc(
     sty: bytes,
     *,
@@ -2194,6 +2303,7 @@ def build_custom_watchface_from_template(
         "watch2_10seg_ring": 10,
         "watch2_1pct_probe": 10,
         "watch2_1pct_vernier": 22,
+        "charge_probe": 4,
         "rotating_orbital": 3,
     }.get(anim_mode, 0)
     total_steps = mode_extra_steps + 4
@@ -2549,6 +2659,46 @@ def build_custom_watchface_from_template(
         _notify(23, "Packing 1% Vernier transparent blank sprite...")
         overrides[base_count + 21] = (240, 240, encode_ru40_rle_blob(bytes(240 * 240 * 4), 240, 240, bpp=3, quantize_step=ring_q))
         patched_sprites += 22
+    elif anim_mode == "charge_probe":
+        if len(imgs) < 46:
+            raise ValueError("charge_probe requires WATCH3.bin (46 images with img#41..46)")
+        base_count = len(imgs)
+        rg_id = base_count + 1
+        bat7_id = base_count + 3
+        sty = patch_watch3_sty_for_charge_probe(sty, rg_start_img_id=rg_id, bat7_start_img_id=bat7_id)
+        probe_q = max(quantize_step, 16)
+        # Clear WATCH3 stock top battery pill sprites (img#41..46) cleanly
+        blank_4x4 = encode_ru40_rle_blob(bytes(4 * 4 * 4), 4, 4, bpp=3, quantize_step=probe_q)
+        for slot in range(40, 46):
+            overrides[slot] = (4, 4, blank_4x4)
+        _notify(2, "Packing 2-frame Red/Green probe sprites (img#47..48)...")
+        overrides[base_count] = (
+            22,
+            22,
+            encode_ru40_rle_blob(_render_solid_probe_box_rgba(22, 22, (239, 68, 68)), 22, 22, bpp=3, quantize_step=probe_q),
+        )
+        overrides[base_count + 1] = (
+            22,
+            22,
+            encode_ru40_rle_blob(_render_solid_probe_box_rgba(22, 22, (34, 197, 94)), 22, 22, bpp=3, quantize_step=probe_q),
+        )
+        bat7_palette = (
+            (14, 165, 233),   # Frame 0: Deep Sky
+            (56, 189, 248),   # Frame 1: Cyan
+            (250, 204, 21),   # Frame 2: Yellow
+            (249, 115, 22),   # Frame 3: Orange
+            (168, 85, 247),   # Frame 4: Violet
+            (248, 250, 252),  # Frame 5: White
+            (57, 255, 20),    # Frame 6 (7th frame): Neon Lime trigger check
+        )
+        _notify(3, "Packing 7-frame 'battery' UI_PIC probe (img#49..55)...")
+        for k, rgb in enumerate(bat7_palette):
+            overrides[base_count + 2 + k] = (
+                36,
+                24,
+                encode_ru40_rle_blob(_render_solid_probe_box_rgba(36, 24, rgb), 36, 24, bpp=3, quantize_step=probe_q),
+            )
+        patched_sprites += 15
     elif anim_mode == "rotating_orbital":
         orb_sz = (34, 114)
         min_sz = (4, 4) if hide_hands else (8, 72)

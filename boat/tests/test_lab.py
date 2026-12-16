@@ -23,6 +23,7 @@ from boat_lab.btsnoop import (
 from boat_lab.jieli_wf import (
     BEZEL_10_GREEN_CHARGE_PALETTE,
     BEZEL_10_LAYER_PALETTE,
+    CHARGE_PROBE_SPECS,
     _probe_rle_rows,
     analyze_flash_dir,
     analyze_resfs_watchface,
@@ -265,6 +266,8 @@ class TestMockWatchAndServer(unittest.TestCase):
                         self.assertNotIn(redacted_tok, ui_html)
                     wf_sel = ui_html.split('id="wfAnimMode"', 1)[1].split("</select>", 1)[0]
                     self.assertIn('value="watch2_1pct_vernier"', wf_sel)
+                    self.assertIn('value="charge_probe"', wf_sel)
+                    self.assertIn("drawChargeProbeScene", ui_html)
                     for removed in (
                         "watch2_live_1pct",
                         "watch2_10seg_ring",
@@ -1655,6 +1658,99 @@ class TestRcspProtocol(unittest.TestCase):
             self.assertGreaterEqual(mg, 224)
             self.assertGreaterEqual(mb, 136)
             self.assertLessEqual(mb, 170)
+
+    def test_charge_probe_watch3_build_and_sty_layout(self) -> None:
+        tpl, _w3_sty, _w3_res = self._build_mock_watch3_template()
+        prog_events = []
+        built = build_custom_watchface_from_template(
+            tpl,
+            bytes(([5, 12, 24, 255] * 240) * 240),
+            prefix="watch4",
+            anim_mode="charge_probe",
+            quantize_step=16,
+            progress_cb=lambda s, t, lbl: prog_events.append((s, t, lbl)),
+        )
+        self.assertEqual(built["anim_mode"], "charge_probe")
+        self.assertEqual(built["analysis"]["header_crc_self_match"], "crc16_xmodem")
+        self.assertEqual(prog_events[0][0], 0)
+        self.assertEqual(prog_events[-1][0], prog_events[-1][1])
+
+        cont = parse_jieli_res_container(built["bin"])
+        sub = {f["name"]: built["bin"][f["offset"] : f["offset"] + f["size"]] for f in cont["files"]}
+        sty = sub["watch4.sty"]
+        self.assertEqual(sty[44 + 1], 18)  # 9 original children + 9 spliced UI_PIC probes
+
+        # Validate reloc table integrity (strictly descending, 0x04xxxxxx targets inside [tree_base, rel_off))
+        rel_off = struct.unpack_from("<I", sty, 0x20)[0]
+        rel_sz = struct.unpack_from("<H", sty, 0x24)[0]
+        self.assertEqual(rel_off + rel_sz, len(sty))
+        rels = list(struct.unpack_from(f"<{rel_sz // 2}H", sty, rel_off))
+        self.assertEqual(rels, sorted(rels, reverse=True))
+        self.assertEqual(len(rels), len(set(rels)))
+        for roff in rels:
+            ptr_val = struct.unpack_from("<I", sty, 44 + roff)[0]
+            self.assertEqual((ptr_val >> 24) & 0xFF, 0x04)
+            target_abs = 44 + (ptr_val & 0x00FFFFFF)
+            self.assertGreaterEqual(target_abs, 44)
+            self.assertLess(target_abs, rel_off)
+
+        # Exactly 1 'battery' UI_PIC remains (the 7-frame probe; original battery slot cleared -> 'none')
+        self.assertEqual(sty.count(b"battery\x00"), 1)
+        sty_info = inspect_sty_widgets(sty)
+        self.assertIn({"x": 102, "y": 126, "w": 36, "h": 24}, sty_info["rects_240"])
+
+        # Scan all 0x08 UI_PIC controls and verify exact inst_id, action, coords, and img_ids
+        found_probes = {}
+        pos = 44
+        while pos + 52 <= rel_off:
+            if sty[pos : pos + 4] == b"\x08\x00\x01\x34" and sty[pos + 9 : pos + 12] == b"\x20\x00\x04":
+                act = sty[pos + 16 : pos + 24].split(b"\x00", 1)[0].decode("ascii", "replace")
+                if act in {spec[0] for spec in CHARGE_PROBE_SPECS}:
+                    dptr = 44 + (struct.unpack_from("<I", sty, pos + 12)[0] & 0x00FFFFFF)
+                    lptr = 44 + (struct.unpack_from("<I", sty, pos + 36)[0] & 0x00FFFFFF)
+                    cnt = struct.unpack_from("<H", sty, lptr)[0]
+                    ids = struct.unpack_from(f"<{cnt}H", sty, lptr + 2)
+                    xywh = tuple(round(v * 240 / 10000) for v in struct.unpack_from("<IIII", sty, dptr + 4))
+                    found_probes[act] = (sty[pos + 8], xywh, ids)
+                    pos += 52
+                    continue
+            pos += 1
+        self.assertEqual(len(found_probes), len(CHARGE_PROBE_SPECS))
+        for idx, (action, x, y, w, h, frames) in enumerate(CHARGE_PROBE_SPECS):
+            inst_id, xywh, ids = found_probes[action]
+            self.assertEqual(inst_id, 3 + idx)
+            self.assertEqual(xywh, (x, y, w, h))
+            if frames == 2:
+                self.assertEqual(ids, (47, 48))
+            else:
+                self.assertEqual(ids, tuple(range(49, 56)))
+
+        # Verify RU40 image inventory (46 base + 9 = 55) and decoded pixel colors
+        imgs = analyze_ru40(sub["watch4.res"])["images"]
+        self.assertEqual(len(imgs), 55)
+        for slot_i in range(40, 46):
+            self.assertEqual((imgs[slot_i]["width"], imgs[slot_i]["height"]), (4, 4))
+            pix_b = sub["watch4.res"][int(imgs[slot_i]["pix_offset"], 16) : int(imgs[slot_i]["pix_offset"], 16) + int(imgs[slot_i]["pix_size"])]
+            rgba_b = decode_ru40_rle_to_rgba(pix_b, 4, 4, 3)
+            self.assertEqual(max(rgba_b[3::4]), 0)
+
+        pix_red = sub["watch4.res"][int(imgs[46]["pix_offset"], 16) : int(imgs[46]["pix_offset"], 16) + int(imgs[46]["pix_size"])]
+        rgba_red = decode_ru40_rle_to_rgba(pix_red, 22, 22, 3)
+        c_off = (11 * 22 + 11) * 4
+        self.assertGreaterEqual(rgba_red[c_off], 220)
+        self.assertLess(rgba_red[c_off + 1], 90)
+
+        pix_grn = sub["watch4.res"][int(imgs[47]["pix_offset"], 16) : int(imgs[47]["pix_offset"], 16) + int(imgs[47]["pix_size"])]
+        rgba_grn = decode_ru40_rle_to_rgba(pix_grn, 22, 22, 3)
+        self.assertGreaterEqual(rgba_grn[c_off + 1], 190)
+        self.assertLess(rgba_grn[c_off], 60)
+
+        pix_lime = sub["watch4.res"][int(imgs[54]["pix_offset"], 16) : int(imgs[54]["pix_offset"], 16) + int(imgs[54]["pix_size"])]
+        rgba_lime = decode_ru40_rle_to_rgba(pix_lime, 36, 24, 3)
+        c_bat = (12 * 36 + 18) * 4
+        self.assertGreaterEqual(rgba_lime[c_bat + 1], 240)
+        self.assertLess(rgba_lime[c_bat], 90)
+        self.assertLess(rgba_lime[c_bat + 2], 50)
 
     def test_blue_alert_discharging_suite_thresholds(self) -> None:
         tpl, _w3_sty, _w3_res = self._build_mock_watch3_template()
