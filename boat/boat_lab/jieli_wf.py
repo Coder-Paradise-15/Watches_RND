@@ -2291,146 +2291,6 @@ def patch_watch2_sty_for_1pct_vernier(
     )
 
 
-UI_ID_CHARGE_SPECS: Tuple[Tuple[str, int, str, bool, int, int, int, int, int], ...] = (
-    ("0x08", 0x08022003, "S:2003", True, 46, 56, 24, 18, 1),
-    ("0x08", 0x08022002, "S:2002", False, 78, 56, 24, 18, 11),
-    ("0x08", 0x005C2002, "J:5C02", False, 110, 56, 24, 18, 11),
-    ("0x08", 0x00BC2000, "J:BC00", False, 124, 180, 24, 18, 2),
-    ("0x0F", 0x08023C00, "S:%", False, 46, 34, 36, 18, 10),
-    ("0x0F", 0x00163C00, "J:%", False, 92, 34, 36, 18, 10),
-    ("0x14", 0x00165000, "J:14", False, 0, 0, 240, 240, 0),
-)
-
-
-def patch_watch2_sty_for_ui_id_hybrid(
-    sty: bytes,
-    *,
-    ones_start_img_id: int = 40,
-    tens_start_img_id: int = 50,
-    bat_xywh: Tuple[int, int, int, int] = (76, 178, 36, 21),
-    full100_img_id: Optional[int] = None,
-    blank_img_id: Optional[int] = None,
-    red_img_id: int = 62,
-    green_img_id: int = 63,
-) -> bytes:
-    """Keep WATCH2 live 1% Vernier discharging dial and splice real JL/SIDEBAR C charging UI IDs."""
-    cur = patch_watch2_sty_for_1pct_vernier(
-        sty,
-        ones_start_img_id=ones_start_img_id,
-        tens_start_img_id=tens_start_img_id,
-        bat_xywh=bat_xywh,
-        full100_img_id=full100_img_id,
-        blank_img_id=blank_img_id,
-    )
-    idx0, data_abs0 = _locate_watch2_battery_ctrl(cur)
-    tpl_num_ctrl = bytes(cur[idx0 : idx0 + 100])
-    tpl_num_data = bytes(cur[data_abs0 : data_abs0 + 44])
-
-    def _find_inst4(tree_part: bytearray) -> Tuple[int, int]:
-        marker = b"battery\x00"
-        scan = 0
-        while True:
-            h = tree_part.find(marker, scan)
-            if h < 0:
-                break
-            c = h - 16
-            if (
-                c >= 0
-                and tree_part[c] == 0x0F
-                and tree_part[c + 2 : c + 8] == b"\x01\x64\x00\xff\xff\xff"
-                and tree_part[c + 8] == 4
-            ):
-                return c, 100
-            scan = h + 1
-        raise ValueError("WATCH2.sty Vernier inst=4 anchor not found")
-
-    c565_green = ((PASTEL_CHARGE_GREEN[0] & 0xF8) << 8) | ((PASTEL_CHARGE_GREEN[1] & 0xFC) << 3) | (PASTEL_CHARGE_GREEN[2] >> 3)
-
-    for wtype, ctrl_id_u32, _lbl, hidden, x, y, w, h, frames in reversed(UI_ID_CHARGE_SPECS):
-        if wtype == "0x08":
-            if frames == 1:
-                pic_ids: Tuple[int, ...] = (green_img_id,)
-            elif frames == 2:
-                pic_ids = (red_img_id, green_img_id)
-            else:
-                pic_ids = (red_img_id,) + (green_img_id,) * (frames - 1)
-            cur = _splice_sty_sibling(
-                cur,
-                _find_inst4,
-                lambda cid=ctrl_id_u32, hid=hidden, px=x, py=y, pw=w, ph=h, ids=pic_ids: _build_ui_pic_sibling_parts(
-                    cid,
-                    action="none",
-                    x=px,
-                    y=py,
-                    w=pw,
-                    h=ph,
-                    img_ids=ids,
-                    hidden=hid,
-                ),
-                parent_layout=False,
-                label="WATCH2.sty",
-            )
-        elif wtype == "0x0F":
-            def _make_num_builder(cid: int = ctrl_id_u32, px: int = x, py: int = y, pw: int = w, ph: int = h) -> Tuple[int, Any]:
-                def _finalize(sibling_rel: int, data_rel: int) -> Tuple[bytes, bytes, List[int]]:
-                    ctrl = bytearray(tpl_num_ctrl)
-                    struct.pack_into("<I", ctrl, 8, cid & 0xFFFFFFFF)
-                    struct.pack_into("<I", ctrl, 12, 0x04000000 | data_rel)
-                    ctrl[16:24] = b"none\x00\x00\x00\x00"
-                    ctrl[24:32] = b"%d\x00\x00\x00\x00\x00\x00"
-                    struct.pack_into("<II", ctrl, 92, 0x04000000 | (data_rel + 36), 0x04000000 | (data_rel + 40))
-
-                    data = bytearray(tpl_num_data)
-                    data[0] = 0x00
-                    data[4:20] = _norm_rect_bytes(px, py, pw, ph)
-                    return bytes(ctrl), bytes(data), [sibling_rel + 96, sibling_rel + 92, sibling_rel + 12]
-
-                return 100, _finalize
-
-            cur = _splice_sty_sibling(cur, _find_inst4, _make_num_builder, parent_layout=False, label="WATCH2.sty")
-        elif wtype == "0x14":
-            def _make_prog_builder(cid: int = ctrl_id_u32, px: int = x, py: int = y, pw: int = w, ph: int = h) -> Tuple[int, Any]:
-                def _finalize(sibling_rel: int, tail_rel: int) -> Tuple[bytes, bytes, List[int]]:
-                    child_rel = tail_rel
-                    data14_rel = tail_rel + 36
-                    data15_rel = tail_rel + 80
-                    child_id = (cid & 0xFFFF00FF) | 0x5400
-
-                    ctrl14 = bytearray(36)
-                    ctrl14[0:8] = b"\x14\x01\x01\x24\x00\xff\xff\xff"
-                    struct.pack_into("<I", ctrl14, 8, cid & 0xFFFFFFFF)
-                    struct.pack_into("<I", ctrl14, 12, 0x04000000 | data14_rel)
-                    ctrl14[16:24] = b"none\x00\x00\x00\x00"
-                    struct.pack_into("<III", ctrl14, 24, 0x04000000 | (data14_rel + 36), 0x04000000 | (data14_rel + 40), 0x04000000 | child_rel)
-
-                    ctrl15 = bytearray(36)
-                    ctrl15[0:8] = b"\x15\x00\x01\x24\x00\xff\xff\xff"
-                    struct.pack_into("<I", ctrl15, 8, child_id & 0xFFFFFFFF)
-                    struct.pack_into("<I", ctrl15, 12, 0x04000000 | data15_rel)
-                    struct.pack_into("<HHHH", ctrl15, 16, 227, 227, 200, 190)
-                    struct.pack_into("<HBBHH", ctrl15, 24, c565_green, 0xFF, 0x64, 0, 360)
-
-                    data14 = bytearray(44)
-                    data14[0:4] = b"\x01\x00\x00\xff"
-                    data14[4:20] = _norm_rect_bytes(px, py, pw, ph)
-                    data14[20:28] = b"\xff\xff\xff\x64\xff\xff\xff\xff"
-                    data14[28:44] = b"\x00\x00\x00\x00\xff\xff\xff\x64\x00\x00\xff\xff\x00\x00\xff\xff"
-
-                    data15 = bytearray(40)
-                    data15[0:4] = b"\x01\x00\x00\xff"
-                    data15[4:20] = _norm_rect_bytes(0, 0, 240, 240)
-                    data15[20:40] = b"\xff\xff\xff\x64\xff\xff\xff\xff\x00\x00\x00\x00\xff\xff\xff\x64\x00\x00\xff\xff"
-
-                    new_rels = [sibling_rel + 12, sibling_rel + 24, sibling_rel + 28, sibling_rel + 32, child_rel + 12]
-                    return bytes(ctrl14), bytes(ctrl15) + bytes(data14) + bytes(data15), new_rels
-
-                return 36, _finalize
-
-            cur = _splice_sty_sibling(cur, _find_inst4, _make_prog_builder, parent_layout=False, label="WATCH2.sty")
-
-    return cur
-
-
 def build_custom_watchface_from_template(
     template_bytes: bytes,
     bg_rgba_240: bytes,
@@ -2467,7 +2327,6 @@ def build_custom_watchface_from_template(
         "watch2_10seg_ring": 10,
         "watch2_1pct_probe": 10,
         "watch2_1pct_vernier": 22,
-        "watch2_ui_id_hybrid": 24,
         "charge_probe": 4,
         "rotating_orbital": 3,
     }.get(anim_mode, 0)
@@ -2774,34 +2633,20 @@ def build_custom_watchface_from_template(
             )
             overrides[base_count + d_idx] = (240, 240, encode_ru40_rle_blob(rgba, 240, 240, bpp=3, quantize_step=ring_q))
         patched_sprites += 10
-    elif anim_mode in ("watch2_1pct_vernier", "watch2_ui_id_hybrid"):
+    elif anim_mode == "watch2_1pct_vernier":
         base_count = len(imgs)
         ones_id = base_count + 1
         tens_id = base_count + 11
         full100_id = base_count + 21
         blank_id = base_count + 22
-        if anim_mode == "watch2_ui_id_hybrid":
-            red_id = base_count + 23
-            green_id = base_count + 24
-            sty = patch_watch2_sty_for_ui_id_hybrid(
-                sty,
-                ones_start_img_id=ones_id,
-                tens_start_img_id=tens_id,
-                bat_xywh=(76, 178, 36, 21),
-                full100_img_id=full100_id,
-                blank_img_id=blank_id,
-                red_img_id=red_id,
-                green_img_id=green_id,
-            )
-        else:
-            sty = patch_watch2_sty_for_1pct_vernier(
-                sty,
-                ones_start_img_id=ones_id,
-                tens_start_img_id=tens_id,
-                bat_xywh=(76, 178, 36, 21),
-                full100_img_id=full100_id,
-                blank_img_id=blank_id,
-            )
+        sty = patch_watch2_sty_for_1pct_vernier(
+            sty,
+            ones_start_img_id=ones_id,
+            tens_start_img_id=tens_id,
+            bat_xywh=(76, 178, 36, 21),
+            full100_img_id=full100_id,
+            blank_img_id=blank_id,
+        )
         ring_q = max(quantize_step, 16)
         for d_idx in range(10):
             _notify(2 + d_idx, f"Packing 1% Vernier ONES layer {d_idx}/9...")
@@ -2838,19 +2683,6 @@ def build_custom_watchface_from_template(
         _notify(23, "Packing 1% Vernier transparent blank sprite...")
         overrides[base_count + 21] = (240, 240, encode_ru40_rle_blob(bytes(240 * 240 * 4), 240, 240, bpp=3, quantize_step=ring_q))
         patched_sprites += 22
-        if anim_mode == "watch2_ui_id_hybrid":
-            _notify(24, "Packing JL/SIDEBAR UI-ID Pastel Green probe sprites...")
-            overrides[base_count + 22] = (
-                24,
-                18,
-                encode_ru40_rle_blob(_render_solid_probe_box_rgba(24, 18, (239, 68, 68)), 24, 18, bpp=3, quantize_step=ring_q),
-            )
-            overrides[base_count + 23] = (
-                24,
-                18,
-                encode_ru40_rle_blob(_render_solid_probe_box_rgba(24, 18, PASTEL_CHARGE_GREEN), 24, 18, bpp=3, quantize_step=ring_q),
-            )
-            patched_sprites += 2
     elif anim_mode == "charge_probe":
         if len(imgs) < 46:
             raise ValueError("charge_probe requires WATCH3.bin (46 images with img#41..46)")
