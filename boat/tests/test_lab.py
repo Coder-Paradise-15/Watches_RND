@@ -1541,6 +1541,9 @@ class TestRcspProtocol(unittest.TestCase):
 
     def test_green_charge_suite_spectrum_and_vernier(self) -> None:
         self.assertEqual(len(BEZEL_10_GREEN_CHARGE_PALETTE), 10)
+        for ca, cb, _hx in BEZEL_10_GREEN_CHARGE_PALETTE:
+            self.assertEqual(ca, cb)
+        self.assertEqual(BEZEL_10_GREEN_CHARGE_PALETTE[0][0], (4, 57, 21))
         self.assertEqual(green_charge_rgb_at(1), (4, 57, 21))
         self.assertEqual(green_charge_rgb_at(60), (30, 215, 96))
         self.assertEqual(green_charge_rgb_at(75), (57, 255, 20))
@@ -1568,46 +1571,66 @@ class TestRcspProtocol(unittest.TestCase):
             pix = sub_v["watch4.res"][int(im["pix_offset"], 16) : int(im["pix_offset"], 16) + int(im["pix_size"])]
             return decode_ru40_rle_to_rgba(pix, 240, 240, 3)
 
+        rgba_o1 = _dec_w2(46 + 1)
         rgba_o5 = _dec_w2(46 + 5)
-        rgba_t1 = _dec_w2(56 + 1)
-        rgba_t6 = _dec_w2(56 + 6)
+        rgba_t0 = _dec_w2(56 + 0)
+        rgba_t2 = _dec_w2(56 + 2)
+        rgba_t5 = _dec_w2(56 + 5)
+        rgba_t7 = _dec_w2(56 + 7)
         rgba_100 = _dec_w2(66)
 
-        # Smooth 1%->100% green progression across 0/90/180/270/330 deg on the 100% cap
+        # 100% cap: ENTIRE 360-deg rail is uniform Light Mint (#B8FFCA) with no rainbow gradient
         p0 = (10 * 240 + 120) * 4
+        p30 = (24 * 240 + 174) * 4
+        p85 = (110 * 240 + 229) * 4
         p90 = (120 * 240 + 230) * 4
+        p150 = (215 * 240 + 175) * 4
         p180 = (230 * 240 + 120) * 4
+        p225 = (198 * 240 + 41) * 4
+        p261 = (137 * 240 + 10) * 4
         p270 = (120 * 240 + 10) * 4
         p330 = (24 * 240 + 65) * 4
         for pt in (p0, p90, p180, p270, p330):
             self.assertEqual(rgba_100[pt + 3], 255)
-            self.assertGreater(rgba_100[pt + 1], rgba_100[pt])
-        # Deep forest (0deg) -> emerald (180deg) -> neon green (270deg) -> light mint (330deg)
-        self.assertLess(rgba_100[p0 + 1], 90)
-        self.assertGreater(rgba_100[p180 + 1], rgba_100[p0 + 1] + 90)
-        self.assertGreater(rgba_100[p270 + 1], 210)
-        self.assertLess(rgba_100[p270], 85)
-        self.assertGreater(rgba_100[p330], 100)
-        self.assertGreater(rgba_100[p330 + 1], 210)
-        self.assertGreater(rgba_100[p330 + 2], 95)
+            self.assertGreaterEqual(rgba_100[pt], 170)
+            self.assertGreaterEqual(rgba_100[pt + 1], 240)
+            self.assertGreaterEqual(rgba_100[pt + 2], 190)
 
-        # ONES='5' active green around 225deg (~62.5%) vs dark forest track (#0A2C16) around 245deg
-        p225 = (198 * 240 + 41) * 4
-        p245 = (166 * 240 + 19) * 4
-        self.assertEqual(rgba_t6[p225 + 3], 0)
-        self.assertEqual(rgba_o5[p245 + 3], 255)
-        self.assertGreater(rgba_o5[p225 + 1], rgba_o5[p225] + 120)
-        self.assertGreater(rgba_o5[p225 + 1], rgba_o5[p225 + 2] + 90)
-        self.assertLess(rgba_o5[p245 + 1], 70)
-        self.assertGreater(rgba_o5[p225 + 1] - rgba_o5[p245 + 1], 140)
+        # 1%: TENS=0 leaves sector 0 open; ONES=1 fills 2deg in Deep Forest (#043915) over dark pine track (#0C2014)
+        p2 = (9 * 240 + 124) * 4
+        self.assertEqual(rgba_t0[p2 + 3], 0)
+        self.assertEqual(rgba_o1[p2 + 3], 255)
+        self.assertGreater(rgba_o1[p2 + 1], rgba_o1[p2] + 30)
+        self.assertGreater(rgba_o1[p2 + 1], rgba_t0[p90 + 1] + 20)
+        self.assertLessEqual(rgba_t0[p90 + 1], 48)
 
-        # TENS='1' active deep forest green around 30deg vs outer dark groove wall
-        p30 = (24 * 240 + 174) * 4
-        self.assertEqual(rgba_t1[p30 + 3], 255)
-        self.assertGreater(rgba_t1[p30 + 1], rgba_t1[p30] + 35)
-        self.assertGreater(rgba_t1[p30 + 1], rgba_t1[p30 + 2] + 20)
+        # 25%: TENS=2 passed arc (30deg) and ONES=5 active window (85deg) share the SAME Dark Emerald solid green
+        self.assertEqual(rgba_t2[p85 + 3], 0)
+        self.assertEqual(rgba_t2[p30 + 3], 255)
+        self.assertEqual(rgba_o5[p85 + 3], 255)
+        self.assertGreater(rgba_t2[p30 + 1], 90)
+        self.assertGreater(rgba_t2[p30 + 1], rgba_o1[p2 + 1] + 25)
+        self.assertLessEqual(abs(rgba_t2[p30 + 1] - rgba_o5[p85 + 1]), 16)
+        self.assertLessEqual(rgba_t2[p150 + 1], 48)
 
-        # Also verify live_battery_ring 10-layer mode with bezel_palette="green_charge"
+        # 50%: entire 0..180deg rail turns uniformly brighter Vibrant Leaf (#1AC556), clearly distinct from 25%
+        for pt in (p30, p90, p150):
+            self.assertEqual(rgba_t5[pt + 3], 255)
+            self.assertGreaterEqual(rgba_t5[pt + 1], 190)
+            self.assertGreater(rgba_t5[pt + 1], rgba_t2[p30 + 1] + 65)
+            self.assertLessEqual(abs(rgba_t5[pt + 1] - rgba_t5[p30 + 1]), 16)
+        self.assertLessEqual(rgba_t5[p225 + 1], 48)
+
+        # 75%: TENS=7 (90deg) & ONES=5 (261deg in 252..288deg window) both turn Neon Lime (#39FF14)
+        self.assertEqual(rgba_t7[p261 + 3], 0)
+        self.assertEqual(rgba_t7[p90 + 3], 255)
+        self.assertEqual(rgba_o5[p261 + 3], 255)
+        self.assertGreaterEqual(rgba_t7[p90 + 1], 240)
+        self.assertGreaterEqual(rgba_o5[p261 + 1], 240)
+        self.assertLess(rgba_o5[p261], 90)
+        self.assertLess(rgba_o5[p261 + 2], 50)
+
+        # Also verify live_battery_ring 10-layer mode with bezel_palette="green_charge" (lvl 0 Deep Forest -> lvl 9 Light Mint)
         tpl_w3, _w3_sty, _w3_res = self._build_mock_watch3_template()
         ax, ay, aw, ah = compute_arch_bounds(360)
         built3 = build_custom_watchface_from_template(
@@ -1640,12 +1663,12 @@ class TestRcspProtocol(unittest.TestCase):
                     sum(rgba[p + 2] for p in lit) / len(lit),
                 )
             )
-        # lvl 0 (Deep Forest) vs lvl 9 (Light Mint)
+        # lvl 0 (Deep Forest) vs lvl 9 (Light Mint #B8FFCA)
         self.assertGreater(means3[0][1], means3[0][0] + 20)
         self.assertLess(means3[0][1], 100)
-        self.assertGreater(means3[1][1], 210)
-        self.assertGreater(means3[1][0], 110)
-        self.assertGreater(means3[1][2], 130)
+        self.assertGreater(means3[1][1], 240)
+        self.assertGreater(means3[1][0], 170)
+        self.assertGreater(means3[1][2], 190)
 
     def test_blue_alert_discharging_suite_thresholds(self) -> None:
         tpl, _w3_sty, _w3_res = self._build_mock_watch3_template()

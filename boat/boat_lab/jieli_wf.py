@@ -994,13 +994,15 @@ def _rgb_hex(rgb: Tuple[int, int, int]) -> str:
     return f"#{rgb[0]:02x}{rgb[1]:02x}{rgb[2]:02x}"
 
 
+GREEN_CHARGE_DECADE_PCTS: Tuple[float, ...] = (1.0, 15.0, 30.0, 38.0, 45.0, 55.0, 65.0, 75.0, 86.0, 92.0)
+
 BEZEL_10_GREEN_CHARGE_PALETTE: List[Tuple[Tuple[int, int, int], Tuple[int, int, int], str]] = [
     (
-        green_charge_rgb_at(max(1.0, i * 10.0)),
-        green_charge_rgb_at((i + 1) * 10.0),
-        _rgb_hex(green_charge_rgb_at((i + 0.5) * 10.0)),
+        (c := green_charge_rgb_at(p)),
+        c,
+        _rgb_hex(c),
     )
-    for i in range(10)
+    for p in GREEN_CHARGE_DECADE_PCTS
 ]
 
 # On-battery discharging alert suite: single neon electric light blue >30%, yellow 21-30%, orange 11-20%, critical red 0-10%
@@ -1404,6 +1406,9 @@ def _vernier_sector_colors(sec_idx: int, palette: str, *, active_tens: Optional[
         if idx == 2:
             return (250, 204, 21), (254, 232, 96)
         return NEON_ELECTRIC_BLUE_A, NEON_ELECTRIC_BLUE_B
+    if palette == "green_charge":
+        idx = active_tens if active_tens is not None else sec_idx
+        return BEZEL_10_GREEN_CHARGE_PALETTE[max(0, min(9, idx))][:2]
     return _resolve_bezel_10_palette(palette)[max(0, min(9, sec_idx))][:2]
 
 
@@ -1412,7 +1417,7 @@ def _vernier_track_color(sec_idx: int, palette: str, *, active_tens: Optional[in
     if palette == "spectrum":
         return (56, 60, 68)
     if palette == "green_charge":
-        return (10, 44, 22)
+        return (12, 32, 20)
     idx = active_tens if active_tens is not None else sec_idx
     if idx <= 0:
         return (76, 24, 24)
@@ -1500,8 +1505,11 @@ def _render_vernier_1pct_layer_rgba(
                     cov_fill = cov_inner
                     if is_boxes and cov_fill > 0.0 and ((ang_cw % step_rad) < 0.008 or (step_rad - (ang_cw % step_rad)) < 0.008):
                         cov_fill = 0.0
-                    act_t = 9 if palette == "blue_alert" else None
-                    ca, cb = _vernier_sector_colors(sec_idx, palette, active_tens=act_t)
+                    act_t = 9 if palette in ("blue_alert", "green_charge") else None
+                    if palette == "green_charge":
+                        ca = cb = GREEN_CHARGE_STOPS[-1][1]
+                    else:
+                        ca, cb = _vernier_sector_colors(sec_idx, palette, active_tens=act_t)
                     tr, tg, tb = _vernier_track_color(sec_idx, palette, active_tens=act_t)
                     t_loc = ((ang_cw - sec_idx * sector_rad) / sector_rad) if palette == "spectrum" else (ang_cw / (2.0 * math.pi))
                 else:
@@ -1517,7 +1525,7 @@ def _render_vernier_1pct_layer_rgba(
                             cov_fill = max(0.0, min(1.0, (half_fill + 0.55) - d_start))
                     if is_boxes and cov_fill > 0.0 and ((ang_cw % step_rad) < 0.008 or (step_rad - (ang_cw % step_rad)) < 0.008):
                         cov_fill = 0.0
-                    act_t = d_clamped if palette == "blue_alert" else None
+                    act_t = d_clamped if palette in ("blue_alert", "green_charge") else None
                     ca, cb = _vernier_sector_colors(sec_idx, palette, active_tens=act_t)
                     tr, tg, tb = _vernier_track_color(sec_idx, palette, active_tens=act_t)
                     t_loc = (ang_cw / max(1e-4, win_lo)) if ang_cw < win_lo else 0.0
@@ -1527,15 +1535,10 @@ def _render_vernier_1pct_layer_rgba(
                 base_b = bg_b * (1.0 - cov_track) + tb * cov_track
                 if cov_fill > 0.0:
                     spine = max(0.0, 1.0 - dr / 1.1)
-                    if palette == "green_charge":
-                        cg = green_charge_rgb_at((ang_cw / (2.0 * math.pi)) * 100.0)
-                        fr = min(255.0, cg[0] + (230 - cg[0]) * 0.14 * spine)
-                        fg = min(255.0, cg[1] + (255 - cg[1]) * 0.14 * spine)
-                        fb = min(255.0, cg[2] + (235 - cg[2]) * 0.14 * spine)
-                    else:
-                        fr = min(255.0, ca[0] + (cb[0] - ca[0]) * t_loc + (235 - cb[0]) * 0.22 * spine)
-                        fg = min(255.0, ca[1] + (cb[1] - ca[1]) * t_loc + (250 - cb[1]) * 0.22 * spine)
-                        fb = min(255.0, ca[2] + (cb[2] - ca[2]) * t_loc + (255 - cb[2]) * 0.22 * spine)
+                    spine_gain = 0.08 if palette == "green_charge" else 0.22
+                    fr = min(255.0, ca[0] + (cb[0] - ca[0]) * t_loc + (235 - cb[0]) * spine_gain * spine)
+                    fg = min(255.0, ca[1] + (cb[1] - ca[1]) * t_loc + (250 - cb[1]) * spine_gain * spine)
+                    fb = min(255.0, ca[2] + (cb[2] - ca[2]) * t_loc + (255 - cb[2]) * spine_gain * spine)
                     rr = int(base_r * (1.0 - cov_fill) + fr * cov_fill)
                     gg = int(base_g * (1.0 - cov_fill) + fg * cov_fill)
                     bb = int(base_b * (1.0 - cov_fill) + fb * cov_fill)
@@ -2290,6 +2293,9 @@ def build_custom_watchface_from_template(
                 (lvl_idx + 1, ca, cb)
                 for lvl_idx, (ca, cb, _hex) in enumerate(pal_src)
             ]
+            if bezel_palette == "green_charge":
+                c100 = GREEN_CHARGE_STOPS[-1][1]
+                level_palettes[9] = (10, c100, c100)
         elif segs_total == 10:
             cal_steps = (1, 2, 4, 6, 8, 10)
             if bezel_palette == "blue_alert":
@@ -2303,11 +2309,14 @@ def build_custom_watchface_from_template(
                 ]
             else:
                 pal_src = _resolve_bezel_10_palette(bezel_palette)
-                spec_indices = (0, 1, 3, 5, 7, 9)
+                spec_indices = (0, 2, 4, 6, 8, 9) if bezel_palette == "green_charge" else (0, 1, 3, 5, 7, 9)
                 level_palettes = [
                     (cal_steps[k], pal_src[spec_indices[k]][0], pal_src[spec_indices[k]][1])
                     for k in range(6)
                 ]
+                if bezel_palette == "green_charge":
+                    c100 = GREEN_CHARGE_STOPS[-1][1]
+                    level_palettes[5] = (cal_steps[5], c100, c100)
         elif bezel_palette == "blue_alert":
             level_palettes = [
                 (1, (239, 68, 68), (255, 88, 88)),
@@ -2319,8 +2328,9 @@ def build_custom_watchface_from_template(
             ]
         elif bezel_palette == "green_charge":
             pal_g = BEZEL_10_GREEN_CHARGE_PALETTE
-            spec_g = (0, 2, 4, 6, 8, 9)
-            level_palettes = [(k + 1, pal_g[spec_g[k]][0], pal_g[spec_g[k]][1]) for k in range(6)]
+            c100 = GREEN_CHARGE_STOPS[-1][1]
+            spec_g = (0, 2, 4, 5, 7)
+            level_palettes = [(k + 1, pal_g[spec_g[k]][0], pal_g[spec_g[k]][1]) for k in range(5)] + [(6, c100, c100)]
         elif bezel_style == "rail":
             level_palettes = [
                 (1, (239, 68, 68), (249, 115, 22)),

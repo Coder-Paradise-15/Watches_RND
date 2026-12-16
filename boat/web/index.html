@@ -971,7 +971,7 @@ python -m boat_lab serve --port 8765</pre>
               <label for="wfBezelPalette">Custom Theme Palette</label>
               <select id="wfBezelPalette">
                 <option value="blue_alert" selected>Neon Blue Alert (&gt;25% Blue · &lt;25% Yellow · &lt;20% Orange · &lt;10% Red)</option>
-                <option value="green_charge">All-Green Charging Suite (1% #043915 Deep Forest → 100% #B8FFCA Light Mint)</option>
+                <option value="green_charge">All-Green Charging Suite (Solid Rail: 1% #043915 Deep Forest → 100% #B8FFCA Light Mint)</option>
                 <option value="spectrum">Aurora 10-Color Spectrum (Red → Cyan → Violet)</option>
               </select>
             </div>
@@ -3248,8 +3248,16 @@ python -m boat_lab serve --port 8765</pre>
     const last = GREEN_CHARGE_STOPS[GREEN_CHARGE_STOPS.length - 1][1];
     return `rgb(${last[0]}, ${last[1]}, ${last[2]})`;
   }
-  const BEZEL_10_GREEN_COLORS = Array.from({ length: 10 }, (_, i) => greenChargeRgbAt((i + 0.5) * 10));
-  const BEZEL_6_GREEN_COLORS = [0, 2, 4, 6, 8, 9].map((i) => BEZEL_10_GREEN_COLORS[i]);
+  const GREEN_CHARGE_DECADE_PCTS = [1, 15, 30, 38, 45, 55, 65, 75, 86, 92];
+  const BEZEL_10_GREEN_COLORS = GREEN_CHARGE_DECADE_PCTS.map((p) => greenChargeRgbAt(p));
+  const BEZEL_6_GREEN_COLORS = [
+    greenChargeRgbAt(1),
+    greenChargeRgbAt(30),
+    greenChargeRgbAt(45),
+    greenChargeRgbAt(55),
+    greenChargeRgbAt(75),
+    greenChargeRgbAt(100),
+  ];
 
   function drawBoltIcon(ctx, cx, cy, colorA, colorB) {
     ctx.save();
@@ -3349,18 +3357,18 @@ python -m boat_lab serve --port 8765</pre>
         : (bezelPalette === "green_charge" ? BEZEL_10_GREEN_COLORS : BEZEL_10_COLORS);
       const vSec = Math.min(9, Math.floor(clamped / 10));
       const layerColor = isWatch2Vernier
-        ? pal[vSec]
+        ? (bezelPalette === "green_charge" && clamped >= 100 ? greenChargeRgbAt(100) : pal[vSec])
         : ((isProgressArc || isWatch2Ring || isWatch2Live || isWatch3Num)
-          ? (bezelPalette === "green_charge" ? "#39ff14" : (bezelPalette === "blue_alert" ? "#00ccff" : accent))
+          ? (bezelPalette === "green_charge" ? (clamped >= 100 ? greenChargeRgbAt(100) : pal[vSec]) : (bezelPalette === "blue_alert" ? "#00ccff" : accent))
           : (bezelLayers === 10
-            ? pal[fwIdx]
+            ? (bezelPalette === "green_charge" && fwIdx >= 9 ? greenChargeRgbAt(100) : pal[fwIdx])
             : (bezelPalette === "blue_alert"
               ? BEZEL_6_BLUE_COLORS[fwIdx]
               : (bezelPalette === "green_charge"
                 ? BEZEL_6_GREEN_COLORS[fwIdx]
                 : (fwIdx === 0 ? "#ef4444" : (fwIdx === 1 ? "#f97316" : (fwIdx === 5 ? "#22c55e" : accent)))))));
       if (mode === "battery" || bezelPalette === "blue_alert" || bezelPalette === "green_charge") {
-        mainColor = (mode === "charging" || bezelPalette === "green_charge") ? (bezelPalette === "green_charge" ? greenChargeRgbAt(Math.max(1, clamped)) : "#22c55e") : layerColor;
+        mainColor = (mode === "charging" && bezelPalette !== "green_charge") ? "#22c55e" : layerColor;
       }
       if (trackOnly && !isWatch2Live) {
         if (opts.animMode === "progress_arc" || isWatch3Num) {
@@ -3390,8 +3398,8 @@ python -m boat_lab serve --port 8765</pre>
         const vernierTrackPalette = ["#4c1818", "#54280c", "#4c4010", "#103c4c"];
         const vernierRadius = isWatch2Vernier ? 110.2 : 111;
         const trackColor = isWatch2Vernier
-          ? (bezelPalette === "green_charge" ? "#0a2c16" : (bezelPalette === "blue_alert" ? vernierTrackPalette[Math.min(3, vSec)] : "#383c44"))
-          : (bezelPalette === "green_charge" ? "rgba(10, 44, 22, 0.92)" : "rgba(96, 112, 132, 0.90)");
+          ? (bezelPalette === "green_charge" ? "#0c2014" : (bezelPalette === "blue_alert" ? vernierTrackPalette[Math.min(3, vSec)] : "#383c44"))
+          : (bezelPalette === "green_charge" ? "rgba(12, 32, 20, 0.92)" : "rgba(96, 112, 132, 0.90)");
         ctx.beginPath();
         ctx.arc(cx, cy, vernierRadius, startAng, endAng);
         ctx.lineCap = isFullCircle ? "butt" : "round";
@@ -3399,23 +3407,9 @@ python -m boat_lab serve --port 8765</pre>
         ctx.strokeStyle = trackColor;
         ctx.stroke();
 
-        // Active continuous progress rail inside the track groove
+        // Active continuous progress rail inside the track groove (solid one-color whole-arc per tier)
         const railColor = (mode === "charging" && bezelPalette !== "green_charge") ? "#2dd4bf" : layerColor;
-        if (bezelPalette === "green_charge" && fillAng > startAng) {
-          const steps = Math.max(2, Math.round(clamped));
-          const sweep = (fillAng - startAng) / steps;
-          for (let s = 0; s < steps; s++) {
-            const a0 = startAng + s * sweep;
-            const a1 = startAng + (s + 1) * sweep + 0.008;
-            const pAt = ((s + 0.5) / steps) * clamped;
-            ctx.beginPath();
-            ctx.arc(cx, cy, vernierRadius, a0, Math.min(fillAng, a1));
-            ctx.lineCap = (s === 0 || s === steps - 1) && isWatch2Vernier ? "round" : "butt";
-            ctx.lineWidth = isWatch2Vernier ? 2.1 : 3.6;
-            ctx.strokeStyle = greenChargeRgbAt(Math.max(1, pAt));
-            ctx.stroke();
-          }
-        } else {
+        if (!isWatch2Vernier || fillAng > startAng) {
           ctx.beginPath();
           ctx.arc(cx, cy, vernierRadius, startAng, fillAng);
           ctx.lineCap = isWatch2Vernier ? "round" : ((isFullCircle && litBoxes >= bezelLayers) ? "butt" : "round");
@@ -3445,8 +3439,8 @@ python -m boat_lab serve --port 8765</pre>
           ctx.arc(cx, cy, 111, a0, a1);
           ctx.lineWidth = lit ? 3.8 : 2.3;
           ctx.strokeStyle = lit
-            ? (bezelPalette === "green_charge" ? greenChargeRgbAt(((i + 0.5) / segTotal) * 100) : layerColor)
-            : (bezelPalette === "green_charge" ? "rgba(10, 44, 22, 0.85)" : "rgba(66, 78, 96, 0.78)");
+            ? layerColor
+            : (bezelPalette === "green_charge" ? "rgba(12, 32, 20, 0.88)" : "rgba(66, 78, 96, 0.78)");
           ctx.stroke();
         }
       }
