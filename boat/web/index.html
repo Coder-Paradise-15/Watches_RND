@@ -1241,6 +1241,28 @@ python -m boat_lab serve --port 8765</pre>
           <button id="btnRcspUploadLocalBin" class="btn primary" disabled>Upload Local `.bin`/`.zip` via RCSP `§13`</button>
         </div>
       </div>
+      <div style="margin-top:10px;padding:10px;border:1px solid #1e3a5f;border-radius:10px;background:#091526;">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:6px;">
+          <strong style="font-size:13px;color:#60f090;">Dual-Dial Auto-Switch: `/WATCH4` (Blue) ⇄ `/WATCH5` (Green `#60F090`)</strong>
+          <span id="dualChargeStateBadge" class="badge warn">Idle</span>
+        </div>
+        <p class="muted small" style="margin:0 0 8px 0;">Keeps <code>Blue Alert</code> 1% Vernier in <code>/WATCH4</code> and <code>Pastel Green (#60F090)</code> 1% Vernier in <code>/WATCH5</code> (safe <code>WATCH2</code> engine, 0% bootloop risk), auto-swapping on RCSP charging TLV change or <code>+1%</code>/<code>-1%</code> trend.</p>
+        <div class="row">
+          <button id="btnRcspDeployWatch5Green" class="btn good">Upload `/WATCH5` (Green `#60F090` Vernier)</button>
+          <button id="btnRcspDeployDualPair" class="btn primary">Deploy Pair (`/WATCH4` Blue + `/WATCH5` Green)</button>
+        </div>
+        <div class="row" style="margin-top:6px;">
+          <button id="btnDualSwapWatch4" class="btn">Use `/WATCH4` (Blue)</button>
+          <button id="btnDualSwapWatch5" class="btn good">Use `/WATCH5` (Green)</button>
+          <button id="btnDualSnapUnplugged" class="btn">1. Snapshot Unplugged TLV</button>
+          <button id="btnDualDiffPlugged" class="btn">2. Check Plugged TLV Diff</button>
+        </div>
+        <label style="display:flex;align-items:center;gap:8px;margin-top:8px;">
+          <input id="chkDualChargeAuto" type="checkbox" style="width:auto;">
+          <span class="small">Auto-Switch `/WATCH4` (Blue) ⇄ `/WATCH5` (Green) via BLE Charge / Battery Trend</span>
+        </label>
+        <div id="dualChargeAutoStatus" class="muted small" style="margin-top:6px;">Dual-dial switcher ready. Deploy `/WATCH5` (Green) or snapshot TLVs unplugged vs plugged.</div>
+      </div>
       <progress id="rcspUploadBar" value="0" max="100" style="width:100%;margin-top:8px;height:12px;"></progress>
       <div id="rcspUploadStatus" class="muted small" style="margin-top:6px;">RCSP §13 idle.</div>
     </div>
@@ -1376,6 +1398,12 @@ python -m boat_lab serve --port 8765</pre>
     rcspBulkTransfer: false,
     rcspLocalPreparedBytes: null,
     rcspLocalPreparedMeta: null,
+    dualChargeTarget: "",
+    dualChargeLastPct: null,
+    dualChargeUnpluggedSnap: null,
+    dualChargeRule: null,
+    dualChargePollTimer: null,
+    dualChargeSwitchBusy: false,
     rcspFiles: [],
     subscribedChars: new WeakSet(),
     boundGattDevices: new WeakSet(),
@@ -3787,13 +3815,13 @@ python -m boat_lab serve --port 8765</pre>
     const accent = document.getElementById("wfAccentColor").value || "#38bdf8";
     const label = document.getElementById("wfLabelText").value.trim();
     const drawClock = document.getElementById("wfDrawClock").checked;
-    const animMode = document.getElementById("wfAnimMode")?.value || "static";
+    const animMode = opts.animModeOverride || document.getElementById("wfAnimMode")?.value || "static";
     const bezelSpanDeg = Number(document.getElementById("wfBezelSpan")?.value || 120);
     const bezelStyle = document.getElementById("wfBezelStyle")?.value || "rail";
     const layerSpec = parseBezelLayerSpec(document.getElementById("wfBezelLayers")?.value || "10_cal");
     const bezelLayers = layerSpec.bezelLayers;
     const bezelSegs = layerSpec.bezelSegs;
-    const bezelPalette = document.getElementById("wfBezelPalette")?.value || "blue_alert";
+    const bezelPalette = opts.paletteOverride || document.getElementById("wfBezelPalette")?.value || "blue_alert";
     const wallpaperTicks = document.getElementById("wfWallpaperTicks")?.checked !== false;
     const liveNumeric = document.getElementById("wfLiveNumeric")?.checked !== false;
     const ringOpts = { animMode, forExport: Boolean(opts.forExport), bezelSpanDeg, bezelStyle, bezelLayers, bezelSegs, bezelPalette, wallpaperTicks, liveNumeric };
@@ -4334,19 +4362,19 @@ python -m boat_lab serve --port 8765</pre>
   if (hideHandsEl) hideHandsEl.addEventListener("change", () => renderStudioCanvas());
   document.getElementById("wfLiveNumeric")?.addEventListener("change", () => renderStudioCanvas());
 
-  async function buildResfsPlanFromCanvas(prefixOverride = null, { barEl = null, statEl = null } = {}) {
+  async function buildResfsPlanFromCanvas(
+    prefixOverride = null,
+    { barEl = null, statEl = null, templateOverride = null, animModeOverride = null, paletteOverride = null } = {},
+  ) {
     if (!state.backendOnline) throw new Error("Requires Python backend running (`python -m boat_lab serve`)");
     const canvas = document.getElementById("wfCanvas");
     const ctx2d = canvas.getContext("2d");
-    renderStudioCanvas({ forExport: true });
-    const rgba = new Uint8ClampedArray(ctx2d.getImageData(0, 0, 240, 240).data);
-    renderStudioCanvas();
     const faceId = Number(document.getElementById("wfResfsFaceId").value) & 0xffff;
     const prefix = prefixOverride || document.getElementById("wfResfsPrefix").value || "watch4";
     const quantizeStep = Number(document.getElementById("wfResfsQuantize").value) || 16;
     const circleMask = document.getElementById("wfResfsCircleMask").checked;
-    const templateName = document.getElementById("wfResfsTemplate").value || "WATCH3.bin";
-    const animMode = document.getElementById("wfAnimMode")?.value || "static";
+    const templateName = templateOverride || document.getElementById("wfResfsTemplate").value || "WATCH3.bin";
+    const animMode = animModeOverride || document.getElementById("wfAnimMode")?.value || "static";
     const accentHex = document.getElementById("wfAccentColor")?.value || "#38bdf8";
     const hideHands = Boolean(document.getElementById("wfHideHands")?.checked);
     const bezelSpanDeg = Number(document.getElementById("wfBezelSpan")?.value || 120);
@@ -4354,8 +4382,16 @@ python -m boat_lab serve --port 8765</pre>
     const layerSpec = parseBezelLayerSpec(document.getElementById("wfBezelLayers")?.value || "10_cal");
     const bezelLayers = layerSpec.bezelLayers;
     const bezelSegs = layerSpec.bezelSegs;
-    const bezelPalette = document.getElementById("wfBezelPalette")?.value || "blue_alert";
+    const bezelPalette = paletteOverride || document.getElementById("wfBezelPalette")?.value || "blue_alert";
     const liveNumeric = document.getElementById("wfLiveNumeric")?.checked !== false;
+
+    renderStudioCanvas({
+      forExport: true,
+      animModeOverride: animMode,
+      paletteOverride: bezelPalette,
+    });
+    const rgba = new Uint8ClampedArray(ctx2d.getImageData(0, 0, 240, 240).data);
+    renderStudioCanvas();
 
     const pathCBar = document.getElementById("wfResfsBuildBar");
     const pathCStat = document.getElementById("wfResfsBuildStatus");
@@ -5926,6 +5962,277 @@ python -m boat_lab serve --port 8765</pre>
     }
   });
 
+  function updateDualChargeBadge(targetPath, reasonText) {
+    const badge = document.getElementById("dualChargeStateBadge");
+    const stat = document.getElementById("dualChargeAutoStatus");
+    if (badge) {
+      if (targetPath === "/WATCH5") {
+        badge.textContent = "Charging → /WATCH5 Green";
+        badge.className = "badge ok";
+      } else if (targetPath === "/WATCH4") {
+        badge.textContent = "Discharging → /WATCH4 Blue";
+        badge.className = "badge warn";
+      } else {
+        badge.textContent = "Idle";
+        badge.className = "badge warn";
+      }
+    }
+    if (stat && reasonText) stat.textContent = reasonText;
+  }
+
+  async function switchDualDialSlot(targetPath, reasonText) {
+    const statEl = document.getElementById("rcspUploadStatus");
+    if (state.dualChargeSwitchBusy || state.rcspActionBusy || state.rcspBulkTransfer) return false;
+    if (!isGattConnected() || !state.rcspRx || !state.rcspTx) return false;
+    state.dualChargeSwitchBusy = true;
+    state.rcspActionBusy = true;
+    try {
+      await ensureRcspAuthed();
+      const rsp = await rcspRequest(0xc0, 0x1a, new Uint8Array([0x03, 0x04, ...asciiPathBytes(targetPath)]), 4500);
+      if (rsp.status !== 0) throw new Error(`1A 03 04 ${targetPath} refused (st=0x${rsp.status.toString(16)})`);
+      state.dualChargeTarget = targetPath;
+      updateDualChargeBadge(targetPath, reasonText);
+      if (statEl) statEl.textContent = reasonText;
+      debugLog("INFO", "DUAL_CHG", reasonText);
+      return true;
+    } catch (err) {
+      const msg = `Dual switch to ${targetPath} note: ${err.message}`;
+      updateDualChargeBadge(state.dualChargeTarget, msg);
+      debugLog("WARN", "DUAL_CHG", msg);
+      return false;
+    } finally {
+      state.rcspActionBusy = false;
+      state.dualChargeSwitchBusy = false;
+    }
+  }
+
+  async function captureRcspChargeProbeSnapshot() {
+    const snap = { op03: {}, op07ff: {} };
+    const r03 = await rcspRequest(0xc0, 0x03, new Uint8Array([0xff, 0xff, 0xff, 0xff]), 4000).catch(() => null);
+    if (r03 && r03.status === 0 && r03.payload.length) {
+      for (const t of parseRcspTlvQuick(r03.payload)) {
+        snap.op03[t.type] = toHex(t.val);
+      }
+    }
+    const r07 = await rcspRequest(0xc0, 0x07, new Uint8Array([0xff, 0x00, 0x00, 0x00, 0xff]), 4000).catch(() => null);
+    if (r07 && r07.status === 0 && r07.payload.length) {
+      let tlvs = parseRcspTlvQuick(r07.payload);
+      if (!tlvs.length && r07.payload.length >= 2) tlvs = parseRcspTlvQuick(r07.payload.subarray(1));
+      for (const t of tlvs) {
+        snap.op07ff[t.type] = toHex(t.val);
+      }
+    }
+    return snap;
+  }
+
+  function findFirstTlvByteDiff(snapA, snapB) {
+    const diffs = [];
+    for (const [grp, op] of [["op03", 0x03], ["op07ff", 0x07]]) {
+      const keys = new Set([...Object.keys(snapA[grp] || {}), ...Object.keys(snapB[grp] || {})]);
+      for (const k of keys) {
+        const aHex = (snapA[grp] || {})[k] || "";
+        const bHex = (snapB[grp] || {})[k] || "";
+        if (aHex === bHex) continue;
+        const aBytes = aHex ? aHex.split(/\s+/).map((x) => parseInt(x, 16)) : [];
+        const bBytes = bHex ? bHex.split(/\s+/).map((x) => parseInt(x, 16)) : [];
+        const n = Math.max(aBytes.length, bBytes.length);
+        for (let idx = 0; idx < n; idx++) {
+          if (aBytes[idx] !== bBytes[idx]) {
+            diffs.push({
+              op,
+              tlvType: Number(k),
+              byteIdx: idx,
+              unpluggedVal: aBytes[idx] ?? 0,
+              pluggedVal: bBytes[idx] ?? 0,
+              label: `0x${op.toString(16).padStart(2, "0")} TLV 0x${Number(k).toString(16).padStart(2, "0")}[${idx}]: 0x${(aBytes[idx] ?? 0).toString(16).padStart(2, "0")}→0x${(bBytes[idx] ?? 0).toString(16).padStart(2, "0")}`,
+            });
+          }
+        }
+      }
+    }
+    return diffs;
+  }
+
+  function evaluateDualChargeSignals({ batNum = null, op = null, tlvs = null } = {}) {
+    const autoOn = Boolean(document.getElementById("chkDualChargeAuto")?.checked);
+    const rule = state.dualChargeRule;
+    if (rule && tlvs && op === rule.op) {
+      for (const t of tlvs) {
+        if (t.type === rule.tlvType && t.val.length > rule.byteIdx) {
+          const curVal = t.val[rule.byteIdx];
+          if (curVal === rule.pluggedVal) {
+            if (autoOn && state.dualChargeTarget !== "/WATCH5") {
+              switchDualDialSlot("/WATCH5", `TLV trigger (${rule.label}) → /WATCH5 Pastel Green`);
+            } else {
+              updateDualChargeBadge("/WATCH5", `TLV indicates CHARGING (${rule.label})`);
+            }
+            return;
+          }
+          if (curVal === rule.unpluggedVal) {
+            if (autoOn && state.dualChargeTarget !== "/WATCH4") {
+              switchDualDialSlot("/WATCH4", `TLV trigger (${rule.label}) → /WATCH4 Blue Alert`);
+            } else {
+              updateDualChargeBadge("/WATCH4", `TLV indicates DISCHARGING (${rule.label})`);
+            }
+            return;
+          }
+        }
+      }
+    }
+    if (Number.isFinite(batNum) && batNum >= 0 && batNum <= 100) {
+      const prev = state.dualChargeLastPct;
+      state.dualChargeLastPct = batNum;
+      if (prev !== null && batNum !== prev && autoOn) {
+        if (batNum > prev && state.dualChargeTarget !== "/WATCH5") {
+          switchDualDialSlot("/WATCH5", `Battery rose ${prev}%→${batNum}% → /WATCH5 Pastel Green`);
+        } else if (batNum < prev && state.dualChargeTarget !== "/WATCH4") {
+          switchDualDialSlot("/WATCH4", `Battery dropped ${prev}%→${batNum}% → /WATCH4 Blue Alert`);
+        }
+      }
+    }
+  }
+
+  function syncDualChargePollTimer() {
+    if (state.dualChargePollTimer) {
+      clearInterval(state.dualChargePollTimer);
+      state.dualChargePollTimer = null;
+    }
+    const autoOn = Boolean(document.getElementById("chkDualChargeAuto")?.checked);
+    if (!autoOn) return;
+    state.dualChargePollTimer = setInterval(async () => {
+      if (!document.getElementById("chkDualChargeAuto")?.checked) {
+        syncDualChargePollTimer();
+        return;
+      }
+      if (!isGattConnected() || !state.rcspRx || !state.rcspTx) return;
+      if (state.rcspBulkTransfer || state.wfUploading || state.rcspActionBusy || state.dualChargeSwitchBusy) return;
+      if (isAudioSafeMode() && document.visibilityState === "hidden") return;
+      state.rcspActionBusy = true;
+      try {
+        await ensureRcspAuthed();
+        await rcspRequest(0xc0, 0x03, new Uint8Array([0xff, 0xff, 0xff, 0xff]), 3500).catch(() => null);
+        if (state.dualChargeRule && state.dualChargeRule.op === 0x07 && isGattConnected()) {
+          await rcspRequest(0xc0, 0x07, new Uint8Array([0xff, 0x00, 0x00, 0x00, 0xff]), 3500).catch(() => null);
+        }
+      } catch (_e) {
+      } finally {
+        state.rcspActionBusy = false;
+      }
+    }, 5000);
+  }
+
+  document.getElementById("chkDualChargeAuto").addEventListener("change", () => {
+    syncDualChargePollTimer();
+    const on = document.getElementById("chkDualChargeAuto").checked;
+    updateDualChargeBadge(state.dualChargeTarget, on
+      ? (state.dualChargeRule
+        ? `Auto-Switch ON (5s poll, rule: ${state.dualChargeRule.label} + ±1% trend)`
+        : "Auto-Switch ON (5s poll, +1% rise → /WATCH5 Green, -1% drop → /WATCH4 Blue)")
+      : "Auto-Switch paused.");
+  });
+
+  document.getElementById("btnDualSwapWatch4").addEventListener("click", async () => {
+    state.dualChargeTarget = "";
+    await switchDualDialSlot("/WATCH4", "Manual switch → /WATCH4 (Blue Alert)");
+  });
+
+  document.getElementById("btnDualSwapWatch5").addEventListener("click", async () => {
+    state.dualChargeTarget = "";
+    await switchDualDialSlot("/WATCH5", "Manual switch → /WATCH5 (Pastel Green #60F090)");
+  });
+
+  document.getElementById("btnDualSnapUnplugged").addEventListener("click", async () => {
+    const stat = document.getElementById("dualChargeAutoStatus");
+    await runGuardedRcspAction(stat, "Snapshot failed", "DUAL_CHG", async () => {
+      state.dualChargeUnpluggedSnap = await captureRcspChargeProbeSnapshot();
+      const s = `Unplugged snapshot captured: 0x03(${Object.keys(state.dualChargeUnpluggedSnap.op03).length} TLVs) + 0x07(ff)(${Object.keys(state.dualChargeUnpluggedSnap.op07ff).length} TLVs). Now attach charger & click 2.`;
+      stat.textContent = s;
+      debugLog("INFO", "DUAL_CHG", s);
+    });
+  });
+
+  document.getElementById("btnDualDiffPlugged").addEventListener("click", async () => {
+    const stat = document.getElementById("dualChargeAutoStatus");
+    await runGuardedRcspAction(stat, "Diff check failed", "DUAL_CHG", async () => {
+      if (!state.dualChargeUnpluggedSnap) throw new Error("Click '1. Snapshot Unplugged TLV' first while unplugged.");
+      const pluggedSnap = await captureRcspChargeProbeSnapshot();
+      const diffs = findFirstTlvByteDiff(state.dualChargeUnpluggedSnap, pluggedSnap);
+      if (!diffs.length) {
+        stat.textContent = "No 0x03/0x07 TLV byte flipped on plug-in; using +1% / -1% battery trend auto-switching.";
+        debugLog("INFO", "DUAL_CHG", stat.textContent);
+        return;
+      }
+      // Prefer a single-bit/flag non-percentage change (skip tlvType 0x01[0] or 0x00[0] if another byte flipped)
+      const picked = diffs.find((d) => !(d.tlvType <= 1 && d.byteIdx === 0)) || diffs[0];
+      state.dualChargeRule = picked;
+      stat.textContent = `Detected plug-in flag! ${picked.label} (plus ${diffs.length - 1} other byte(s)) — Auto-Switch bound!`;
+      debugLog("INFO", "DUAL_CHG", `TLV diffs: ${diffs.map((d) => d.label).join(" | ")}`);
+    });
+  });
+
+  document.getElementById("btnRcspDeployWatch5Green").addEventListener("click", async () => {
+    const statEl = document.getElementById("rcspUploadStatus");
+    const barEl = document.getElementById("rcspUploadBar");
+    const btn = document.getElementById("btnRcspDeployWatch5Green");
+    btn.disabled = true;
+    try {
+      statEl.textContent = "Building /WATCH5 (WATCH2 · Pastel Green #60F090 1% Vernier)...";
+      const plan = await buildResfsPlanFromCanvas("watch5", {
+        barEl,
+        statEl,
+        templateOverride: "WATCH2.bin",
+        animModeOverride: "watch2_1pct_vernier",
+        paletteOverride: "green_charge",
+      });
+      const bin = base64ToUint8Array(plan.resfs_b64);
+      const res = await uploadFileViaRcspSection13("/WATCH5", bin, { deleteFirst: true, activateAfter: true });
+      state.dualChargeTarget = "/WATCH5";
+      updateDualChargeBadge("/WATCH5", `Deployed /WATCH5 Green (${plan.resfs_size}B, crc=${plan.resfs_crc16_hex})`);
+      statEl.textContent = `/WATCH5 Green: ${res.chkTxt}${res.selTxt}`;
+    } catch (err) {
+      statEl.textContent = `/WATCH5 deploy error: ${err.message}`;
+      debugLog("ERR", "DUAL_CHG", err.message);
+    } finally {
+      btn.disabled = false;
+    }
+  });
+
+  document.getElementById("btnRcspDeployDualPair").addEventListener("click", async () => {
+    const statEl = document.getElementById("rcspUploadStatus");
+    const barEl = document.getElementById("rcspUploadBar");
+    const btn = document.getElementById("btnRcspDeployDualPair");
+    btn.disabled = true;
+    try {
+      statEl.textContent = "[1/2] Building & flashing /WATCH5 (Pastel Green #60F090 Vernier)...";
+      const p5 = await buildResfsPlanFromCanvas("watch5", {
+        barEl,
+        statEl,
+        templateOverride: "WATCH2.bin",
+        animModeOverride: "watch2_1pct_vernier",
+        paletteOverride: "green_charge",
+      });
+      await uploadFileViaRcspSection13("/WATCH5", base64ToUint8Array(p5.resfs_b64), { deleteFirst: true, activateAfter: false });
+
+      statEl.textContent = "[2/2] Building & flashing /WATCH4 (Blue Alert Vernier)...";
+      const p4 = await buildResfsPlanFromCanvas("watch4", {
+        barEl,
+        statEl,
+        templateOverride: "WATCH2.bin",
+        animModeOverride: "watch2_1pct_vernier",
+        paletteOverride: "blue_alert",
+      });
+      const r4 = await uploadFileViaRcspSection13("/WATCH4", base64ToUint8Array(p4.resfs_b64), { deleteFirst: true, activateAfter: true });
+      state.dualChargeTarget = "/WATCH4";
+      updateDualChargeBadge("/WATCH4", `Dual Pair ready! Active: /WATCH4 Blue (${p4.resfs_crc16_hex}) | /WATCH5 Green (${p5.resfs_crc16_hex})`);
+      statEl.textContent = `Dual Pair ready: /WATCH5 Green + /WATCH4 Blue (${r4.chkTxt}${r4.selTxt})`;
+    } catch (err) {
+      statEl.textContent = `Dual pair error: ${err.message}`;
+      debugLog("ERR", "DUAL_CHG", err.message);
+    } finally {
+      btn.disabled = false;
+    }
+  });
+
   // ---------------- PHONE <-> WATCH BIDIRECTIONAL TELEMETRY SYNCER ----------------
   const TELEMETRY_CATALOG_DEFAULTS = [
     { key: "watch.battery_pct", label: "Watch Battery Level", direction: "Watch -> Phone", channel: "SIG 0x2A19 / RCSP 0x03", category: "power" },
@@ -6131,7 +6438,9 @@ python -m boat_lab serve --port 8765</pre>
         if (!isCmd) summary += ` st=0x${status.toString(16).padStart(2, "0")}`;
         if (op === 0x03 && !isCmd && status === 0) {
           category = "device";
-          for (const t of parseRcspTlvQuick(payload)) {
+          const tlvs03 = parseRcspTlvQuick(payload);
+          evaluateDualChargeSignals({ op: 0x03, tlvs: tlvs03 });
+          for (const t of tlvs03) {
             if (t.type === 0x01 && t.val.length) {
               fields["watch.battery_pct"] = `${t.val[0]}%`;
               summary += ` bat=${t.val[0]}%`;
@@ -6148,6 +6457,7 @@ python -m boat_lab serve --port 8765</pre>
           if (!isCmd && status === 0 && payload.length >= 2) {
             let tlvs = parseRcspTlvQuick(payload);
             if (!tlvs.length && payload.length >= 3) tlvs = parseRcspTlvQuick(payload.subarray(1));
+            evaluateDualChargeSignals({ op: 0x07, tlvs });
             for (const t of tlvs) {
               const rtc = t.type === 0x00 ? parseRcspRtcBytesQuick(t.val) : null;
               if (rtc) {
@@ -6308,8 +6618,11 @@ python -m boat_lab serve --port 8765</pre>
 
     if (mergedFields["watch.battery_pct"]) {
       const batNum = parseInt(String(mergedFields["watch.battery_pct"]), 10);
-      if (Number.isFinite(batNum) && batNum >= 0 && batNum <= 100 && typeof onDischargerBatterySample === "function") {
-        onDischargerBatterySample(batNum, channel || direction);
+      if (Number.isFinite(batNum) && batNum >= 0 && batNum <= 100) {
+        if (typeof onDischargerBatterySample === "function") {
+          onDischargerBatterySample(batNum, channel || direction);
+        }
+        evaluateDualChargeSignals({ batNum });
       }
     }
 

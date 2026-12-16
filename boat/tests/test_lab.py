@@ -260,6 +260,12 @@ class TestMockWatchAndServer(unittest.TestCase):
                     self.assertIn('id="btnWfQuickDownload"', ui_html)
                     self.assertIn('id="rcspLocalBinInput"', ui_html)
                     self.assertIn('id="btnRcspUploadLocalBin"', ui_html)
+                    self.assertIn('id="btnRcspDeployWatch5Green"', ui_html)
+                    self.assertIn('id="btnRcspDeployDualPair"', ui_html)
+                    self.assertIn('id="chkDualChargeAuto"', ui_html)
+                    self.assertIn('id="btnDualSnapUnplugged"', ui_html)
+                    self.assertIn('id="btnDualDiffPlugged"', ui_html)
+                    self.assertIn("evaluateDualChargeSignals", ui_html)
                     self.assertIn("/api/rcsp/prepare_bin_upload", ui_html)
                     self.assertIn("upgradeCustomThemedDropdowns", ui_html)
                     self.assertIn("cselect-menu", ui_html)
@@ -2449,6 +2455,39 @@ class TestRcspProtocol(unittest.TestCase):
         self.assertEqual(rgba_t1[p76 + 3], 255)
         self.assertEqual(list(rgba_o7[p68 : p68 + 4]), list(rgba_t1[p76 : p76 + 4]))
         self.assertGreater(rgba_t1[p30] - rgba_t1[p76], 90)
+
+    def test_watch5_green_charge_vernier_slot_build(self) -> None:
+        tpl_w2 = self._build_mock_watch2_template()
+        built_w5 = build_custom_watchface_from_template(
+            tpl_w2,
+            bytes(([5, 12, 24, 255] * 240) * 240),
+            prefix="watch5",
+            anim_mode="watch2_1pct_vernier",
+            bezel_palette="green_charge",
+            bezel_style="rail",
+            quantize_step=16,
+        )
+        self.assertEqual(built_w5["anim_mode"], "watch2_1pct_vernier")
+        self.assertEqual(built_w5["bezel_palette"], "green_charge")
+        self.assertEqual(built_w5["analysis"]["header_crc_self_match"], "crc16_xmodem")
+        cont = parse_jieli_res_container(built_w5["bin"])
+        names = [f["name"] for f in cont["files"]]
+        self.assertEqual(names, ["index.idx", "watch5.sty", "watch5.res", "watch5.str", "watch5.view", "watch5.json"])
+        sub = {f["name"]: built_w5["bin"][f["offset"] : f["offset"] + f["size"]] for f in cont["files"]}
+        sty = sub["watch5.sty"]
+        self.assertEqual(sty[44 + 1], 12)  # safe 9 base + 3 Vernier only
+        rel_off = struct.unpack_from("<I", sty, 0x20)[0]
+        for slot_i in range(4):
+            ctrl_off = 44 + 36 + slot_i * 100
+            self.assertEqual((struct.unpack_from("<I", sty, ctrl_off + 8)[0] >> 24) & 0xFF, 0x04)
+            self.assertLess(ctrl_off + 100, rel_off)
+        imgs = analyze_ru40(sub["watch5.res"])["images"]
+        pix_100 = sub["watch5.res"][int(imgs[66]["pix_offset"], 16) : int(imgs[66]["pix_offset"], 16) + int(imgs[66]["pix_size"])]
+        rgba_100 = decode_ru40_rle_to_rgba(pix_100, 240, 240, 3)
+        pt = (10 * 240 + 120) * 4
+        self.assertEqual(rgba_100[pt + 3], 255)
+        self.assertGreaterEqual(rgba_100[pt + 1], 220)
+        self.assertLess(rgba_100[pt], 120)
 
     def test_rcsp_rtc_time_sync_and_observed_sys_auto_update(self) -> None:
         dt = datetime(2026, 12, 15, 19, 40, 30)
