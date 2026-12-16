@@ -971,7 +971,7 @@ python -m boat_lab serve --port 8765</pre>
               <label for="wfBezelPalette">Custom Theme Palette</label>
               <select id="wfBezelPalette">
                 <option value="blue_alert" selected>Neon Blue Alert (&gt;25% Blue · &lt;25% Yellow · &lt;20% Orange · &lt;10% Red)</option>
-                <option value="green_charge">All-Green Charging Suite (Solid Rail: 1% #043915 Deep Forest → 100% #B8FFCA Light Mint)</option>
+                <option value="green_charge">Pastel Green Charging Suite (#60F090 Futuristic Mint-Green · Single Color)</option>
                 <option value="spectrum">Aurora 10-Color Spectrum (Red → Cyan → Violet)</option>
               </select>
             </div>
@@ -3231,33 +3231,12 @@ python -m boat_lab serve --port 8765</pre>
   const BEZEL_6_BLUE_COLORS = [
     "#ef4444", "#facc15", "#00ccff", "#00ccff", "#00ccff", "#00ccff",
   ];
-  const GREEN_CHARGE_STOPS = [
-    [1, [4, 57, 21]], [15, [9, 95, 35]], [30, [10, 107, 41]], [45, [18, 161, 66]],
-    [60, [30, 215, 96]], [75, [57, 255, 20]], [90, [124, 255, 107]], [100, [184, 255, 202]],
-  ];
-  function greenChargeRgbAt(pct) {
-    const p = Math.max(1, Math.min(100, Number(pct) || 1));
-    for (let i = 0; i < GREEN_CHARGE_STOPS.length - 1; i++) {
-      const [p0, c0] = GREEN_CHARGE_STOPS[i];
-      const [p1, c1] = GREEN_CHARGE_STOPS[i + 1];
-      if (p <= p1) {
-        const t = (p - p0) / Math.max(1e-6, p1 - p0);
-        return `rgb(${Math.round(c0[0] + (c1[0] - c0[0]) * t)}, ${Math.round(c0[1] + (c1[1] - c0[1]) * t)}, ${Math.round(c0[2] + (c1[2] - c0[2]) * t)})`;
-      }
-    }
-    const last = GREEN_CHARGE_STOPS[GREEN_CHARGE_STOPS.length - 1][1];
-    return `rgb(${last[0]}, ${last[1]}, ${last[2]})`;
+  const PASTEL_CHARGE_GREEN = "#60f090";
+  function greenChargeRgbAt(_pct) {
+    return PASTEL_CHARGE_GREEN;
   }
-  const GREEN_CHARGE_DECADE_PCTS = [1, 15, 30, 38, 45, 55, 65, 75, 86, 92];
-  const BEZEL_10_GREEN_COLORS = GREEN_CHARGE_DECADE_PCTS.map((p) => greenChargeRgbAt(p));
-  const BEZEL_6_GREEN_COLORS = [
-    greenChargeRgbAt(1),
-    greenChargeRgbAt(30),
-    greenChargeRgbAt(45),
-    greenChargeRgbAt(55),
-    greenChargeRgbAt(75),
-    greenChargeRgbAt(100),
-  ];
+  const BEZEL_10_GREEN_COLORS = Array(10).fill(PASTEL_CHARGE_GREEN);
+  const BEZEL_6_GREEN_COLORS = Array(6).fill(PASTEL_CHARGE_GREEN);
 
   function drawBoltIcon(ctx, cx, cy, colorA, colorB) {
     ctx.save();
@@ -3357,11 +3336,11 @@ python -m boat_lab serve --port 8765</pre>
         : (bezelPalette === "green_charge" ? BEZEL_10_GREEN_COLORS : BEZEL_10_COLORS);
       const vSec = Math.min(9, Math.floor(clamped / 10));
       const layerColor = isWatch2Vernier
-        ? (bezelPalette === "green_charge" && clamped >= 100 ? greenChargeRgbAt(100) : pal[vSec])
+        ? pal[vSec]
         : ((isProgressArc || isWatch2Ring || isWatch2Live || isWatch3Num)
-          ? (bezelPalette === "green_charge" ? (clamped >= 100 ? greenChargeRgbAt(100) : pal[vSec]) : (bezelPalette === "blue_alert" ? "#00ccff" : accent))
+          ? (bezelPalette === "green_charge" ? PASTEL_CHARGE_GREEN : (bezelPalette === "blue_alert" ? "#00ccff" : accent))
           : (bezelLayers === 10
-            ? (bezelPalette === "green_charge" && fwIdx >= 9 ? greenChargeRgbAt(100) : pal[fwIdx])
+            ? pal[fwIdx]
             : (bezelPalette === "blue_alert"
               ? BEZEL_6_BLUE_COLORS[fwIdx]
               : (bezelPalette === "green_charge"
@@ -3398,8 +3377,8 @@ python -m boat_lab serve --port 8765</pre>
         const vernierTrackPalette = ["#4c1818", "#54280c", "#4c4010", "#103c4c"];
         const vernierRadius = isWatch2Vernier ? 110.2 : 111;
         const trackColor = isWatch2Vernier
-          ? (bezelPalette === "green_charge" ? "#0c2014" : (bezelPalette === "blue_alert" ? vernierTrackPalette[Math.min(3, vSec)] : "#383c44"))
-          : (bezelPalette === "green_charge" ? "rgba(12, 32, 20, 0.92)" : "rgba(96, 112, 132, 0.90)");
+          ? (bezelPalette === "green_charge" ? "#143422" : (bezelPalette === "blue_alert" ? vernierTrackPalette[Math.min(3, vSec)] : "#383c44"))
+          : (bezelPalette === "green_charge" ? "rgba(20, 52, 34, 0.92)" : "rgba(96, 112, 132, 0.90)");
         ctx.beginPath();
         ctx.arc(cx, cy, vernierRadius, startAng, endAng);
         ctx.lineCap = isFullCircle ? "butt" : "round";
@@ -3440,7 +3419,7 @@ python -m boat_lab serve --port 8765</pre>
           ctx.lineWidth = lit ? 3.8 : 2.3;
           ctx.strokeStyle = lit
             ? layerColor
-            : (bezelPalette === "green_charge" ? "rgba(12, 32, 20, 0.88)" : "rgba(66, 78, 96, 0.78)");
+            : (bezelPalette === "green_charge" ? "rgba(20, 52, 34, 0.88)" : "rgba(66, 78, 96, 0.78)");
           ctx.stroke();
         }
       }
@@ -3753,7 +3732,7 @@ python -m boat_lab serve --port 8765</pre>
       if (cfgEl) {
         const palLabel = bezelPalette === "blue_alert"
           ? "DischargingBlue"
-          : (bezelPalette === "green_charge" ? "AllGreenCharge" : "Spectrum");
+          : (bezelPalette === "green_charge" ? "PastelGreenCharge" : "Spectrum");
         cfgEl.textContent = `Active Config: ${bezelSpanDeg}° · ${layerSpec.label} · ${palLabel} · ${bezelStyle} · 3.6px slim beam`;
       }
     }

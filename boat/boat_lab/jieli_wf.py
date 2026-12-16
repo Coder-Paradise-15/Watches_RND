@@ -962,47 +962,22 @@ BEZEL_10_LAYER_PALETTE: List[Tuple[Tuple[int, int, int], Tuple[int, int, int], s
 NEON_ELECTRIC_BLUE_A = (0, 204, 255)
 NEON_ELECTRIC_BLUE_B = (16, 212, 255)
 
-GREEN_CHARGE_STOPS: List[Tuple[float, Tuple[int, int, int]]] = [
-    (1.0, (4, 57, 21)),       # #043915 Deep Forest
-    (15.0, (9, 95, 35)),      # #095F23 Deep Forest Mid
-    (30.0, (10, 107, 41)),    # #0A6B29 Dark Emerald
-    (45.0, (18, 161, 66)),    # #12A142 Medium Jade
-    (60.0, (30, 215, 96)),    # #1ED760 Vibrant Leaf
-    (75.0, (57, 255, 20)),    # #39FF14 Bright Neon Green
-    (90.0, (124, 255, 107)),  # #7CFF6B Electric Lime
-    (100.0, (184, 255, 202)), # #B8FFCA Light Mint
-]
+PASTEL_CHARGE_GREEN: Tuple[int, int, int] = (96, 240, 144)        # #60F090 Bright Futuristic Pastel Mint-Green
+PASTEL_CHARGE_GREEN_TRACK: Tuple[int, int, int] = (20, 52, 34)   # #143422 Muted Sage Track Groove
 
 
-def green_charge_rgb_at(pct: float) -> Tuple[int, int, int]:
-    """Interpolate the 8-stop All-Green Charging Suite color (#043915 at 1% -> #B8FFCA at 100%)."""
-    p = max(1.0, min(100.0, float(pct)))
-    for idx in range(len(GREEN_CHARGE_STOPS) - 1):
-        p0, c0 = GREEN_CHARGE_STOPS[idx]
-        p1, c1 = GREEN_CHARGE_STOPS[idx + 1]
-        if p <= p1:
-            t = (p - p0) / max(1e-6, p1 - p0)
-            return (
-                int(round(c0[0] + (c1[0] - c0[0]) * t)),
-                int(round(c0[1] + (c1[1] - c0[1]) * t)),
-                int(round(c0[2] + (c1[2] - c0[2]) * t)),
-            )
-    return GREEN_CHARGE_STOPS[-1][1]
+def green_charge_rgb_at(_pct: float = 100.0) -> Tuple[int, int, int]:
+    """Return the single bright futuristic pastel charging green (#60F090) across all 1..100% levels."""
+    return PASTEL_CHARGE_GREEN
 
 
 def _rgb_hex(rgb: Tuple[int, int, int]) -> str:
     return f"#{rgb[0]:02x}{rgb[1]:02x}{rgb[2]:02x}"
 
 
-GREEN_CHARGE_DECADE_PCTS: Tuple[float, ...] = (1.0, 15.0, 30.0, 38.0, 45.0, 55.0, 65.0, 75.0, 86.0, 92.0)
-
 BEZEL_10_GREEN_CHARGE_PALETTE: List[Tuple[Tuple[int, int, int], Tuple[int, int, int], str]] = [
-    (
-        (c := green_charge_rgb_at(p)),
-        c,
-        _rgb_hex(c),
-    )
-    for p in GREEN_CHARGE_DECADE_PCTS
+    (PASTEL_CHARGE_GREEN, PASTEL_CHARGE_GREEN, _rgb_hex(PASTEL_CHARGE_GREEN))
+    for _ in range(10)
 ]
 
 # On-battery discharging alert suite: single neon electric light blue >30%, yellow 21-30%, orange 11-20%, critical red 0-10%
@@ -1407,8 +1382,7 @@ def _vernier_sector_colors(sec_idx: int, palette: str, *, active_tens: Optional[
             return (250, 204, 21), (254, 232, 96)
         return NEON_ELECTRIC_BLUE_A, NEON_ELECTRIC_BLUE_B
     if palette == "green_charge":
-        idx = active_tens if active_tens is not None else sec_idx
-        return BEZEL_10_GREEN_CHARGE_PALETTE[max(0, min(9, idx))][:2]
+        return PASTEL_CHARGE_GREEN, PASTEL_CHARGE_GREEN
     return _resolve_bezel_10_palette(palette)[max(0, min(9, sec_idx))][:2]
 
 
@@ -1417,7 +1391,7 @@ def _vernier_track_color(sec_idx: int, palette: str, *, active_tens: Optional[in
     if palette == "spectrum":
         return (56, 60, 68)
     if palette == "green_charge":
-        return (12, 32, 20)
+        return PASTEL_CHARGE_GREEN_TRACK
     idx = active_tens if active_tens is not None else sec_idx
     if idx <= 0:
         return (76, 24, 24)
@@ -1505,11 +1479,8 @@ def _render_vernier_1pct_layer_rgba(
                     cov_fill = cov_inner
                     if is_boxes and cov_fill > 0.0 and ((ang_cw % step_rad) < 0.008 or (step_rad - (ang_cw % step_rad)) < 0.008):
                         cov_fill = 0.0
-                    act_t = 9 if palette in ("blue_alert", "green_charge") else None
-                    if palette == "green_charge":
-                        ca = cb = GREEN_CHARGE_STOPS[-1][1]
-                    else:
-                        ca, cb = _vernier_sector_colors(sec_idx, palette, active_tens=act_t)
+                    act_t = 9 if palette == "blue_alert" else None
+                    ca, cb = _vernier_sector_colors(sec_idx, palette, active_tens=act_t)
                     tr, tg, tb = _vernier_track_color(sec_idx, palette, active_tens=act_t)
                     t_loc = ((ang_cw - sec_idx * sector_rad) / sector_rad) if palette == "spectrum" else (ang_cw / (2.0 * math.pi))
                 else:
@@ -1525,7 +1496,7 @@ def _render_vernier_1pct_layer_rgba(
                             cov_fill = max(0.0, min(1.0, (half_fill + 0.55) - d_start))
                     if is_boxes and cov_fill > 0.0 and ((ang_cw % step_rad) < 0.008 or (step_rad - (ang_cw % step_rad)) < 0.008):
                         cov_fill = 0.0
-                    act_t = d_clamped if palette in ("blue_alert", "green_charge") else None
+                    act_t = d_clamped if palette == "blue_alert" else None
                     ca, cb = _vernier_sector_colors(sec_idx, palette, active_tens=act_t)
                     tr, tg, tb = _vernier_track_color(sec_idx, palette, active_tens=act_t)
                     t_loc = (ang_cw / max(1e-4, win_lo)) if ang_cw < win_lo else 0.0
@@ -1535,7 +1506,7 @@ def _render_vernier_1pct_layer_rgba(
                 base_b = bg_b * (1.0 - cov_track) + tb * cov_track
                 if cov_fill > 0.0:
                     spine = max(0.0, 1.0 - dr / 1.1)
-                    spine_gain = 0.08 if palette == "green_charge" else 0.22
+                    spine_gain = 0.14 if palette == "green_charge" else 0.22
                     fr = min(255.0, ca[0] + (cb[0] - ca[0]) * t_loc + (235 - cb[0]) * spine_gain * spine)
                     fg = min(255.0, ca[1] + (cb[1] - ca[1]) * t_loc + (250 - cb[1]) * spine_gain * spine)
                     fb = min(255.0, ca[2] + (cb[2] - ca[2]) * t_loc + (255 - cb[2]) * spine_gain * spine)
@@ -2293,9 +2264,6 @@ def build_custom_watchface_from_template(
                 (lvl_idx + 1, ca, cb)
                 for lvl_idx, (ca, cb, _hex) in enumerate(pal_src)
             ]
-            if bezel_palette == "green_charge":
-                c100 = GREEN_CHARGE_STOPS[-1][1]
-                level_palettes[9] = (10, c100, c100)
         elif segs_total == 10:
             cal_steps = (1, 2, 4, 6, 8, 10)
             if bezel_palette == "blue_alert":
@@ -2309,14 +2277,11 @@ def build_custom_watchface_from_template(
                 ]
             else:
                 pal_src = _resolve_bezel_10_palette(bezel_palette)
-                spec_indices = (0, 2, 4, 6, 8, 9) if bezel_palette == "green_charge" else (0, 1, 3, 5, 7, 9)
+                spec_indices = (0, 1, 3, 5, 7, 9)
                 level_palettes = [
                     (cal_steps[k], pal_src[spec_indices[k]][0], pal_src[spec_indices[k]][1])
                     for k in range(6)
                 ]
-                if bezel_palette == "green_charge":
-                    c100 = GREEN_CHARGE_STOPS[-1][1]
-                    level_palettes[5] = (cal_steps[5], c100, c100)
         elif bezel_palette == "blue_alert":
             level_palettes = [
                 (1, (239, 68, 68), (255, 88, 88)),
@@ -2327,10 +2292,7 @@ def build_custom_watchface_from_template(
                 (6, NEON_ELECTRIC_BLUE_A, NEON_ELECTRIC_BLUE_B),
             ]
         elif bezel_palette == "green_charge":
-            pal_g = BEZEL_10_GREEN_CHARGE_PALETTE
-            c100 = GREEN_CHARGE_STOPS[-1][1]
-            spec_g = (0, 2, 4, 5, 7)
-            level_palettes = [(k + 1, pal_g[spec_g[k]][0], pal_g[spec_g[k]][1]) for k in range(5)] + [(6, c100, c100)]
+            level_palettes = [(k + 1, PASTEL_CHARGE_GREEN, PASTEL_CHARGE_GREEN) for k in range(6)]
         elif bezel_style == "rail":
             level_palettes = [
                 (1, (239, 68, 68), (249, 115, 22)),
@@ -2374,8 +2336,8 @@ def build_custom_watchface_from_template(
         is_solo = anim_mode in ("progress_arc_solo", "progress_arc_layout")
         px0, py0, pw, ph = 52, 139, 137, 25
         sty = patch_watch3_sty_for_battery_ring(sty, x=px0, y=py0, w=pw, h=ph, count=6)
-        arc_rgb = (57, 255, 20) if bezel_palette == "green_charge" else (NEON_ELECTRIC_BLUE_A if bezel_palette == "blue_alert" else accent_rgb)
-        arc_rgb_b = (184, 255, 202) if bezel_palette == "green_charge" else (NEON_ELECTRIC_BLUE_B if bezel_palette == "blue_alert" else accent_rgb)
+        arc_rgb = PASTEL_CHARGE_GREEN if bezel_palette == "green_charge" else (NEON_ELECTRIC_BLUE_A if bezel_palette == "blue_alert" else accent_rgb)
+        arc_rgb_b = PASTEL_CHARGE_GREEN if bezel_palette == "green_charge" else (NEON_ELECTRIC_BLUE_B if bezel_palette == "blue_alert" else accent_rgb)
         sty = patch_watch3_sty_for_progress_arc(
             sty,
             x=6,

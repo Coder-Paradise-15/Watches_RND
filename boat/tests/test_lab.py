@@ -1541,13 +1541,13 @@ class TestRcspProtocol(unittest.TestCase):
 
     def test_green_charge_suite_spectrum_and_vernier(self) -> None:
         self.assertEqual(len(BEZEL_10_GREEN_CHARGE_PALETTE), 10)
-        for ca, cb, _hx in BEZEL_10_GREEN_CHARGE_PALETTE:
-            self.assertEqual(ca, cb)
-        self.assertEqual(BEZEL_10_GREEN_CHARGE_PALETTE[0][0], (4, 57, 21))
-        self.assertEqual(green_charge_rgb_at(1), (4, 57, 21))
-        self.assertEqual(green_charge_rgb_at(60), (30, 215, 96))
-        self.assertEqual(green_charge_rgb_at(75), (57, 255, 20))
-        self.assertEqual(green_charge_rgb_at(100), (184, 255, 202))
+        for ca, cb, hx in BEZEL_10_GREEN_CHARGE_PALETTE:
+            self.assertEqual(ca, (96, 240, 144))
+            self.assertEqual(cb, (96, 240, 144))
+            self.assertEqual(hx, "#60f090")
+        self.assertEqual(green_charge_rgb_at(1), (96, 240, 144))
+        self.assertEqual(green_charge_rgb_at(50), (96, 240, 144))
+        self.assertEqual(green_charge_rgb_at(100), (96, 240, 144))
 
         tpl_w2 = self._build_mock_watch2_template()
         built_v = build_custom_watchface_from_template(
@@ -1579,8 +1579,18 @@ class TestRcspProtocol(unittest.TestCase):
         rgba_t7 = _dec_w2(56 + 7)
         rgba_100 = _dec_w2(66)
 
-        # 100% cap: ENTIRE 360-deg rail is uniform Light Mint (#B8FFCA) with no rainbow gradient
+        def _assert_pastel_green(buf: bytes, off: int) -> None:
+            self.assertEqual(buf[off + 3], 255)
+            self.assertGreaterEqual(buf[off], 90)
+            self.assertLessEqual(buf[off], 128)
+            self.assertGreaterEqual(buf[off + 1], 224)
+            self.assertGreaterEqual(buf[off + 2], 140)
+            self.assertLessEqual(buf[off + 2], 176)
+            self.assertGreater(buf[off + 1], buf[off] + 100)
+            self.assertGreater(buf[off + 1], buf[off + 2] + 60)
+
         p0 = (10 * 240 + 120) * 4
+        p2 = (9 * 240 + 124) * 4
         p30 = (24 * 240 + 174) * 4
         p85 = (110 * 240 + 229) * 4
         p90 = (120 * 240 + 230) * 4
@@ -1590,47 +1600,29 @@ class TestRcspProtocol(unittest.TestCase):
         p261 = (137 * 240 + 10) * 4
         p270 = (120 * 240 + 10) * 4
         p330 = (24 * 240 + 65) * 4
-        for pt in (p0, p90, p180, p270, p330):
-            self.assertEqual(rgba_100[pt + 3], 255)
-            self.assertGreaterEqual(rgba_100[pt], 170)
-            self.assertGreaterEqual(rgba_100[pt + 1], 240)
-            self.assertGreaterEqual(rgba_100[pt + 2], 190)
 
-        # 1%: TENS=0 leaves sector 0 open; ONES=1 fills 2deg in Deep Forest (#043915) over dark pine track (#0C2014)
-        p2 = (9 * 240 + 124) * 4
+        # Same futuristic pastel charging green (#60F090) across 1%, 25%, 50%, 75%, and 100%
         self.assertEqual(rgba_t0[p2 + 3], 0)
-        self.assertEqual(rgba_o1[p2 + 3], 255)
-        self.assertGreater(rgba_o1[p2 + 1], rgba_o1[p2] + 30)
-        self.assertGreater(rgba_o1[p2 + 1], rgba_t0[p90 + 1] + 20)
-        self.assertLessEqual(rgba_t0[p90 + 1], 48)
+        _assert_pastel_green(rgba_o1, p2)
+        self.assertLessEqual(rgba_t0[p90 + 1], 64)
 
-        # 25%: TENS=2 passed arc (30deg) and ONES=5 active window (85deg) share the SAME Dark Emerald solid green
         self.assertEqual(rgba_t2[p85 + 3], 0)
-        self.assertEqual(rgba_t2[p30 + 3], 255)
-        self.assertEqual(rgba_o5[p85 + 3], 255)
-        self.assertGreater(rgba_t2[p30 + 1], 90)
-        self.assertGreater(rgba_t2[p30 + 1], rgba_o1[p2 + 1] + 25)
-        self.assertLessEqual(abs(rgba_t2[p30 + 1] - rgba_o5[p85 + 1]), 16)
-        self.assertLessEqual(rgba_t2[p150 + 1], 48)
+        _assert_pastel_green(rgba_t2, p30)
+        _assert_pastel_green(rgba_o5, p85)
+        self.assertLessEqual(rgba_t2[p150 + 1], 64)
 
-        # 50%: entire 0..180deg rail turns uniformly brighter Vibrant Leaf (#1AC556), clearly distinct from 25%
         for pt in (p30, p90, p150):
-            self.assertEqual(rgba_t5[pt + 3], 255)
-            self.assertGreaterEqual(rgba_t5[pt + 1], 190)
-            self.assertGreater(rgba_t5[pt + 1], rgba_t2[p30 + 1] + 65)
-            self.assertLessEqual(abs(rgba_t5[pt + 1] - rgba_t5[p30 + 1]), 16)
-        self.assertLessEqual(rgba_t5[p225 + 1], 48)
+            _assert_pastel_green(rgba_t5, pt)
+        self.assertLessEqual(rgba_t5[p225 + 1], 64)
 
-        # 75%: TENS=7 (90deg) & ONES=5 (261deg in 252..288deg window) both turn Neon Lime (#39FF14)
         self.assertEqual(rgba_t7[p261 + 3], 0)
-        self.assertEqual(rgba_t7[p90 + 3], 255)
-        self.assertEqual(rgba_o5[p261 + 3], 255)
-        self.assertGreaterEqual(rgba_t7[p90 + 1], 240)
-        self.assertGreaterEqual(rgba_o5[p261 + 1], 240)
-        self.assertLess(rgba_o5[p261], 90)
-        self.assertLess(rgba_o5[p261 + 2], 50)
+        _assert_pastel_green(rgba_t7, p90)
+        _assert_pastel_green(rgba_o5, p261)
 
-        # Also verify live_battery_ring 10-layer mode with bezel_palette="green_charge" (lvl 0 Deep Forest -> lvl 9 Light Mint)
+        for pt in (p0, p90, p180, p270, p330):
+            _assert_pastel_green(rgba_100, pt)
+
+        # Also verify live_battery_ring 10-layer mode with bezel_palette="green_charge" uses single #60F090
         tpl_w3, _w3_sty, _w3_res = self._build_mock_watch3_template()
         ax, ay, aw, ah = compute_arch_bounds(360)
         built3 = build_custom_watchface_from_template(
@@ -1649,26 +1641,20 @@ class TestRcspProtocol(unittest.TestCase):
         sub3 = {f["name"]: built3["bin"][f["offset"] : f["offset"] + f["size"]] for f in cont3["files"]}
         imgs3 = analyze_ru40(sub3["watch4.res"])["images"]
         self.assertEqual(len(imgs3), 50)
-        means3 = []
         for k in (0, 9):
             im = imgs3[40 + k]
             pix = sub3["watch4.res"][int(im["pix_offset"], 16) : int(im["pix_offset"], 16) + int(im["pix_size"])]
             rgba = decode_ru40_rle_to_rgba(pix, aw, ah, 3)
             lit = [p for p in range(0, len(rgba), 4) if rgba[p + 3] > 200]
             self.assertGreater(len(lit), 0)
-            means3.append(
-                (
-                    sum(rgba[p] for p in lit) / len(lit),
-                    sum(rgba[p + 1] for p in lit) / len(lit),
-                    sum(rgba[p + 2] for p in lit) / len(lit),
-                )
-            )
-        # lvl 0 (Deep Forest) vs lvl 9 (Light Mint #B8FFCA)
-        self.assertGreater(means3[0][1], means3[0][0] + 20)
-        self.assertLess(means3[0][1], 100)
-        self.assertGreater(means3[1][1], 240)
-        self.assertGreater(means3[1][0], 170)
-        self.assertGreater(means3[1][2], 190)
+            mr = sum(rgba[p] for p in lit) / len(lit)
+            mg = sum(rgba[p + 1] for p in lit) / len(lit)
+            mb = sum(rgba[p + 2] for p in lit) / len(lit)
+            self.assertGreaterEqual(mr, 88)
+            self.assertLessEqual(mr, 125)
+            self.assertGreaterEqual(mg, 224)
+            self.assertGreaterEqual(mb, 136)
+            self.assertLessEqual(mb, 170)
 
     def test_blue_alert_discharging_suite_thresholds(self) -> None:
         tpl, _w3_sty, _w3_res = self._build_mock_watch3_template()
