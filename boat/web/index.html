@@ -935,6 +935,7 @@ python -m boat_lab serve --port 8765</pre>
           <label for="wfAnimMode">Watchface Ring Engine (`.sty` + `.res`)</label>
           <select id="wfAnimMode">
             <option value="watch2_1pct_vernier" selected>1% Dual-Layer Vernier Ring (WATCH2 · 22 Sprites · 0–100% 3.6°)</option>
+            <option value="watch2_ui_id_hybrid">Charging UI-ID Hybrid (WATCH2 · Live 1% Blue + Real JL/SIDEBAR IDs)</option>
             <option value="live_battery_ring">Top Battery Bezel (WATCH3 · 10-Seg Calibrated / 6L)</option>
             <option value="charge_probe">Charging Action Probe (WATCH3 · 8 SDK Sources + 7-Frame Battery)</option>
             <option value="rotating_orbital">1-Hz Orbital Halo Arcs (WATCH · Hands-Free Globe)</option>
@@ -3301,7 +3302,7 @@ python -m boat_lab serve --port 8765</pre>
     const isWatch2Live = opts.animMode === "watch2_live_1pct";
     const isWatch2Ring = opts.animMode === "watch2_10seg_ring";
     const isWatch2Probe = opts.animMode === "watch2_1pct_probe";
-    const isWatch2Vernier = opts.animMode === "watch2_1pct_vernier";
+    const isWatch2Vernier = opts.animMode === "watch2_1pct_vernier" || opts.animMode === "watch2_ui_id_hybrid";
     const isWatch3Num = opts.animMode === "watch3_solo_num";
     const isTopBezelMode = opts.animMode === "live_battery_ring" || isProgressArc || isWatch2Live || isWatch2Ring || isWatch2Probe || isWatch2Vernier || isWatch3Num;
     const showWallpaperTicks = opts.wallpaperTicks !== false;
@@ -3500,7 +3501,7 @@ python -m boat_lab serve --port 8765</pre>
     const isWatch2Live = animMode === "watch2_live_1pct";
     const isWatch2Ring = animMode === "watch2_10seg_ring";
     const isWatch2Probe = animMode === "watch2_1pct_probe";
-    const isWatch2Vernier = animMode === "watch2_1pct_vernier";
+    const isWatch2Vernier = animMode === "watch2_1pct_vernier" || animMode === "watch2_ui_id_hybrid";
     const isWatch2Any = isWatch2Live || isWatch2Ring || isWatch2Probe || isWatch2Vernier;
     const dockClockBottom = animMode === "live_battery_ring" || animMode === "watch3_solo_num" || animMode === "progress_arc" || animMode === "progress_arc_solo" || animMode === "progress_arc_layout";
     const cx = 120;
@@ -3530,7 +3531,7 @@ python -m boat_lab serve --port 8765</pre>
       ctx.stroke();
     }
 
-    const trackTopArch = forExport && (animMode === "live_battery_ring" || animMode === "watch3_solo_num" || animMode === "watch2_10seg_ring" || animMode === "watch2_1pct_probe" || animMode === "watch2_1pct_vernier" || animMode === "progress_arc" || animMode === "progress_arc_solo" || animMode === "progress_arc_layout");
+    const trackTopArch = forExport && (animMode === "live_battery_ring" || animMode === "watch3_solo_num" || animMode === "watch2_10seg_ring" || animMode === "watch2_1pct_probe" || animMode === "watch2_1pct_vernier" || animMode === "watch2_ui_id_hybrid" || animMode === "progress_arc" || animMode === "progress_arc_solo" || animMode === "progress_arc_layout");
     const { mainColor, badgeText } = drawPowerRing(ctx, mode, pct, accent, trackTopArch, opts);
 
     // Hologram outer sphere glow
@@ -3775,6 +3776,52 @@ python -m boat_lab serve --port 8765</pre>
     ctx.restore();
   }
 
+  function drawUiIdHybridOverlay(ctx, mode, pct, opts = {}) {
+    const forExport = Boolean(opts.forExport);
+    const isChg = mode === "charging";
+    ctx.save();
+    ctx.textAlign = "center";
+    const picSlots = [
+      ["S:2003", 46, 56, 24, 18, true],
+      ["S:2002", 78, 56, 24, 18, false],
+      ["J:5C02", 110, 56, 24, 18, false],
+      ["J:BC00", 124, 180, 24, 18, false],
+    ];
+    for (const [lbl, x, y, pw, ph, hidden] of picSlots) {
+      if (!forExport && (!hidden || isChg)) {
+        ctx.fillStyle = isChg ? "#60f090" : "#ef4444";
+        ctx.fillRect(x + 1, y + 1, pw - 2, ph - 2);
+      }
+      ctx.strokeStyle = hidden ? "rgba(96,240,144,0.8)" : "rgba(203,213,225,0.8)";
+      ctx.lineWidth = 1;
+      ctx.strokeRect(x + 0.5, y + 0.5, pw - 1, ph - 1);
+      ctx.fillStyle = hidden ? "#60f090" : "#cbd5e1";
+      ctx.font = "bold 7px monospace";
+      ctx.fillText(lbl, x + pw / 2, y + ph + 8);
+    }
+    for (const [lbl, x, y, nw, nh] of [["S:%", 46, 34, 36, 18], ["J:%", 92, 34, 36, 18]]) {
+      ctx.strokeStyle = "rgba(125,211,252,0.45)";
+      ctx.strokeRect(x + 0.5, y + 0.5, nw - 1, nh - 1);
+      ctx.fillStyle = "#7dd3fc";
+      ctx.font = "bold 7px monospace";
+      ctx.fillText(lbl, x + nw / 2, y - 3);
+      if (!forExport) {
+        ctx.fillStyle = "#f8fafc";
+        ctx.font = "bold 11px monospace";
+        ctx.fillText(String(Math.round(pct)), x + nw / 2, y + 13);
+      }
+    }
+    if (!forExport && isChg) {
+      const endAng = -Math.PI / 2 + (Math.max(0, Math.min(100, pct)) / 100) * Math.PI * 2;
+      ctx.strokeStyle = "#60f090";
+      ctx.lineWidth = 4;
+      ctx.beginPath();
+      ctx.arc(120, 120, 102, -Math.PI / 2, endAng);
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
   function renderStudioCanvas(opts = {}) {
     const canvas = document.getElementById("wfCanvas");
     const ctx = canvas.getContext("2d");
@@ -3835,6 +3882,10 @@ python -m boat_lab serve --port 8765</pre>
       drawPowerRing(ctx, ringMode, batPct, accent, liveDrawOpts, ringOpts);
     } else {
       drawPowerRing(ctx, ringMode, batPct, accent, liveDrawOpts, ringOpts);
+    }
+
+    if (animMode === "watch2_ui_id_hybrid") {
+      drawUiIdHybridOverlay(ctx, ringMode, batPct, ringOpts);
     }
 
     if (drawClock && !(opts.forExport && animMode === "charge_probe")) {
@@ -4311,7 +4362,7 @@ python -m boat_lab serve --port 8765</pre>
   if (animModeEl) {
     animModeEl.addEventListener("change", () => {
       if (animModeEl.value === "live_battery_ring" || animModeEl.value === "charge_probe") setTemplateBoth("WATCH3.bin");
-      else if (animModeEl.value === "watch2_1pct_vernier") setTemplateBoth("WATCH2.bin");
+      else if (animModeEl.value === "watch2_1pct_vernier" || animModeEl.value === "watch2_ui_id_hybrid") setTemplateBoth("WATCH2.bin");
       else if (animModeEl.value === "rotating_orbital") setTemplateBoth("WATCH.bin");
       renderStudioCanvas();
     });
@@ -4321,7 +4372,7 @@ python -m boat_lab serve --port 8765</pre>
       setTemplateBoth(val);
       if (animModeEl) {
         if (val === "WATCH3.bin" && animModeEl.value !== "charge_probe") animModeEl.value = "live_battery_ring";
-        else if (val === "WATCH2.bin") animModeEl.value = "watch2_1pct_vernier";
+        else if (val === "WATCH2.bin" && animModeEl.value !== "watch2_ui_id_hybrid") animModeEl.value = "watch2_1pct_vernier";
         else if (val === "WATCH.bin" && animModeEl.value !== "static") animModeEl.value = "rotating_orbital";
         else if (val === "WATCH1.bin") animModeEl.value = "static";
       }

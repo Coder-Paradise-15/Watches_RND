@@ -25,6 +25,7 @@ from boat_lab.jieli_wf import (
     BEZEL_10_GREEN_CHARGE_PALETTE,
     BEZEL_10_LAYER_PALETTE,
     CHARGE_PROBE_SPECS,
+    UI_ID_CHARGE_SPECS,
     _probe_rle_rows,
     analyze_flash_dir,
     analyze_resfs_watchface,
@@ -270,8 +271,10 @@ class TestMockWatchAndServer(unittest.TestCase):
                         self.assertNotIn(redacted_tok, ui_html)
                     wf_sel = ui_html.split('id="wfAnimMode"', 1)[1].split("</select>", 1)[0]
                     self.assertIn('value="watch2_1pct_vernier"', wf_sel)
+                    self.assertIn('value="watch2_ui_id_hybrid"', wf_sel)
                     self.assertIn('value="charge_probe"', wf_sel)
                     self.assertIn("drawChargeProbeScene", ui_html)
+                    self.assertIn("drawUiIdHybridOverlay", ui_html)
                     for removed in (
                         "watch2_live_1pct",
                         "watch2_10seg_ring",
@@ -2448,6 +2451,68 @@ class TestRcspProtocol(unittest.TestCase):
         self.assertEqual(rgba_t1[p76 + 3], 255)
         self.assertEqual(list(rgba_o7[p68 : p68 + 4]), list(rgba_t1[p76 : p76 + 4]))
         self.assertGreater(rgba_t1[p30] - rgba_t1[p76], 90)
+
+    def test_watch2_ui_id_hybrid_build_and_relocs(self) -> None:
+        tpl_w2 = self._build_mock_watch2_template()
+        built_h = build_custom_watchface_from_template(
+            tpl_w2,
+            bytes(([5, 12, 24, 255] * 240) * 240),
+            prefix="watch4",
+            anim_mode="watch2_ui_id_hybrid",
+            bezel_palette="blue_alert",
+            bezel_style="rail",
+            quantize_step=16,
+        )
+        self.assertEqual(built_h["anim_mode"], "watch2_ui_id_hybrid")
+        self.assertEqual(built_h["analysis"]["header_crc_self_match"], "crc16_xmodem")
+        cont = parse_jieli_res_container(built_h["bin"])
+        sub = {f["name"]: built_h["bin"][f["offset"] : f["offset"] + f["size"]] for f in cont["files"]}
+        sty = sub["watch4.sty"]
+        self.assertEqual(sty[44 + 1], 19)  # 9 base + 3 vernier + 7 UI-ID firmware probes
+
+        rel_off = struct.unpack_from("<I", sty, 0x20)[0]
+        rel_sz = struct.unpack_from("<H", sty, 0x24)[0]
+        self.assertEqual(rel_off + rel_sz, len(sty))
+        rels = list(struct.unpack_from(f"<{rel_sz // 2}H", sty, rel_off))
+        self.assertEqual(rels, sorted(rels, reverse=True))
+        self.assertEqual(len(rels), len(set(rels)))
+        for roff in rels:
+            ptr_val = struct.unpack_from("<I", sty, 44 + roff)[0]
+            self.assertEqual((ptr_val >> 24) & 0xFF, 0x04)
+            target_abs = 44 + (ptr_val & 0x00FFFFFF)
+            self.assertGreaterEqual(target_abs, 44)
+            self.assertLess(target_abs, rel_off)
+
+        # Verify all 7 firmware UI IDs + child 0x00165400 are present with exact flags & c565
+        for _wt, cid, _lbl, hidden, x, y, w, h, _frames in UI_ID_CHARGE_SPECS:
+            cid_b = struct.pack("<I", cid)
+            hit = sty.find(cid_b, 44, rel_off)
+            self.assertGreater(hit, 44, f"Missing ID 0x{cid:08x}")
+            ctrl_pos = hit - 8
+            d_abs = 44 + (struct.unpack_from("<I", sty, ctrl_pos + 12)[0] & 0x00FFFFFF)
+            self.assertEqual(sty[d_abs + 1], 0x01 if hidden else 0x00)
+            xywh = tuple(round(v * 240 / 10000) for v in struct.unpack_from("<IIII", sty, d_abs + 4))
+            self.assertEqual(xywh, (x, y, w, h))
+
+        hit15 = sty.find(struct.pack("<I", 0x00165400), 44, rel_off)
+        self.assertGreater(hit15, 44)
+        c15 = hit15 - 8
+        self.assertEqual(sty[c15], 0x15)
+        self.assertEqual(struct.unpack_from("<HHHH", sty, c15 + 16), (227, 227, 200, 190))
+        c565, flg, alp, ang0, ang1 = struct.unpack_from("<HBBHH", sty, c15 + 24)
+        self.assertEqual((flg, alp, ang0, ang1), (0xFF, 100, 0, 360))
+        self.assertGreater((c565 >> 5) & 0x3F, 50)  # Pastel Green green-channel dominance
+
+        imgs = analyze_ru40(sub["watch4.res"])["images"]
+        self.assertEqual(len(imgs), 70)  # 46 + 22 Vernier + Red(img#69) + PastelGreen(img#70)
+        pix_red = sub["watch4.res"][int(imgs[68]["pix_offset"], 16) : int(imgs[68]["pix_offset"], 16) + int(imgs[68]["pix_size"])]
+        rgba_red = decode_ru40_rle_to_rgba(pix_red, 24, 18, 3)
+        self.assertGreaterEqual(rgba_red[(9 * 24 + 12) * 4], 220)
+        pix_grn = sub["watch4.res"][int(imgs[69]["pix_offset"], 16) : int(imgs[69]["pix_offset"], 16) + int(imgs[69]["pix_size"])]
+        rgba_grn = decode_ru40_rle_to_rgba(pix_grn, 24, 18, 3)
+        c_off = (9 * 24 + 12) * 4
+        self.assertGreaterEqual(rgba_grn[c_off + 1], 220)
+        self.assertLess(rgba_grn[c_off], 120)
 
     def test_rcsp_rtc_time_sync_and_observed_sys_auto_update(self) -> None:
         dt = datetime(2026, 12, 15, 19, 40, 30)
