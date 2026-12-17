@@ -772,6 +772,7 @@ python -m boat_lab serve --port 8765</pre>
           <div class="stat-label">Watch Battery</div>
           <div id="telWatchBat" class="stat-val">--%</div>
           <div id="telWatchBatSrc" class="muted small">SIG 0x2A19 / RCSP 0x03</div>
+          <div id="telWatchBatRate" class="muted small">Speed: waiting for ±1%</div>
         </div>
         <div class="stat-box">
           <div class="stat-label">Phone Battery</div>
@@ -1244,7 +1245,10 @@ python -m boat_lab serve --port 8765</pre>
       <div style="margin-top:10px;padding:10px;border:1px solid #1e3a5f;border-radius:10px;background:#091526;">
         <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:6px;">
           <strong style="font-size:13px;color:#60f090;">Dual-Dial Auto-Switch: `/WATCH4` (Blue) ⇄ `/WATCH5` (Green `#60F090`)</strong>
-          <span id="dualChargeStateBadge" class="badge warn">Idle</span>
+          <div style="display:flex;gap:6px;flex-wrap:wrap;">
+            <span id="dualPowerRateBadge" class="badge">Speed: -- %/hr</span>
+            <span id="dualChargeStateBadge" class="badge warn">Idle</span>
+          </div>
         </div>
         <p class="muted small" style="margin:0 0 8px 0;">Keeps <code>Blue Alert</code> 1% Vernier in <code>/WATCH4</code> and <code>Pastel Green (#60F090)</code> 1% Vernier in <code>/WATCH5</code> (safe <code>WATCH2</code> engine, 0% bootloop risk), auto-swapping on RCSP charging TLV change or <code>+1%</code>/<code>-1%</code> trend.</p>
         <div class="row">
@@ -1286,14 +1290,14 @@ python -m boat_lab serve --port 8765</pre>
           <div id="disBatSrc" class="muted small">SIG 0x2A19 / RCSP 0x03</div>
         </div>
         <div class="stat-box">
-          <div class="stat-label">Start → Dropped</div>
+          <div class="stat-label">Start → Delta</div>
           <div id="disDropDelta" class="stat-val">--</div>
           <div id="disTargetLbl" class="muted small">Stop at: 88%</div>
         </div>
         <div class="stat-box">
-          <div class="stat-label">Drain Rate &amp; ETA</div>
+          <div class="stat-label">Charge / Drain Speed &amp; ETA</div>
           <div id="disRateVal" class="stat-val">-- %/hr</div>
-          <div id="disEtaVal" class="muted small">Next -1%: waiting</div>
+          <div id="disEtaVal" class="muted small">Waiting for ±1%</div>
         </div>
         <div class="stat-box">
           <div class="stat-label">Elapsed &amp; Load TX</div>
@@ -1404,6 +1408,19 @@ python -m boat_lab serve --port 8765</pre>
     dualChargeRule: null,
     dualChargePollTimer: null,
     dualChargeSwitchBusy: false,
+    batRate: {
+      anchorPct: null,
+      anchorMs: 0,
+      lastPct: null,
+      lastSampleMs: 0,
+      lastChangeMs: 0,
+      mode: "waiting",
+      ratePctHr: null,
+      minPerPct: null,
+      etaText: "Waiting for ±1%",
+      steps: [],
+      src: "--",
+    },
     rcspFiles: [],
     subscribedChars: new WeakSet(),
     boundGattDevices: new WeakSet(),
@@ -5962,6 +5979,131 @@ python -m boat_lab serve --port 8765</pre>
     }
   });
 
+  function formatPerPctDuration(minPerPct) {
+    if (!Number.isFinite(minPerPct) || minPerPct <= 0) return "--";
+    if (minPerPct < 1.5) return `${Math.max(1, Math.round(minPerPct * 60))}s`;
+    return `${minPerPct.toFixed(1)}m`;
+  }
+
+  function formatBatRateCompact(br = state.batRate) {
+    if (!br || br.mode === "waiting" || br.lastPct === null) {
+      return { badgeTxt: "Speed: -- %/hr", rateTxt: "-- %/hr", etaTxt: "Waiting for ±1%", stateTxt: "Waiting", colorHex: "#94a3b8", badgeCls: "badge" };
+    }
+    const baseMs = br.lastChangeMs || br.anchorMs || Date.now();
+    const waitStr = formatDurationMMSS(Math.max(0, Date.now() - baseMs));
+    if (br.mode === "charging" && Number.isFinite(br.ratePctHr)) {
+      const sp = `${Math.abs(br.ratePctHr).toFixed(1)} %/hr`;
+      const stepStr = formatPerPctDuration(br.minPerPct);
+      return {
+        badgeTxt: `▲ +${sp} (${stepStr}/+1%)`,
+        rateTxt: `▲ +${sp}`,
+        etaTxt: `${stepStr} per +1% · ${br.etaText}`,
+        stateTxt: "Charging (+%/hr)",
+        colorHex: "#60f090",
+        badgeCls: "badge ok",
+      };
+    }
+    if (br.mode === "draining" && Number.isFinite(br.ratePctHr)) {
+      const sp = `${Math.abs(br.ratePctHr).toFixed(1)} %/hr`;
+      const stepStr = formatPerPctDuration(br.minPerPct);
+      return {
+        badgeTxt: `▼ -${sp} (${stepStr}/-1%)`,
+        rateTxt: `▼ -${sp}`,
+        etaTxt: `${stepStr} per -1% · ${br.etaText}`,
+        stateTxt: "Draining (-%/hr)",
+        colorHex: "#38bdf8",
+        badgeCls: "badge warn",
+      };
+    }
+    return {
+      badgeTxt: `● Steady ${br.lastPct}% (${waitStr})`,
+      rateTxt: "Measuring...",
+      etaTxt: `Holding ${br.lastPct}% (${waitStr} elapsed)`,
+      stateTxt: "Steady / Measuring",
+      colorHex: "#cbd5e1",
+      badgeCls: "badge",
+    };
+  }
+
+  function renderDualPowerRateBadge() {
+    const el = document.getElementById("dualPowerRateBadge");
+    if (!el) return;
+    const fmt = formatBatRateCompact(state.batRate);
+    el.textContent = fmt.badgeTxt;
+    el.className = fmt.badgeCls;
+  }
+
+  function updateBatteryPowerRate(pct, sourceLabel = "BLE") {
+    const br = state.batRate;
+    const nowMs = Date.now();
+    br.src = sourceLabel || br.src || "BLE";
+    if (br.anchorPct === null || br.lastPct === null) {
+      br.anchorPct = pct;
+      br.anchorMs = nowMs;
+      br.lastPct = pct;
+      br.lastSampleMs = nowMs;
+      br.lastChangeMs = nowMs;
+      br.mode = "steady";
+    } else if (pct !== br.lastPct) {
+      const delta = pct - br.lastPct;
+      const dtMs = Math.max(1000, nowMs - (br.lastChangeMs || br.anchorMs || nowMs));
+      const dir = delta > 0 ? 1 : -1;
+      if (dtMs <= 45 * 60000) {
+        if (br.steps.length && br.steps[br.steps.length - 1].dir !== dir) {
+          br.steps = [];
+          br.anchorPct = br.lastPct;
+          br.anchorMs = br.lastChangeMs || nowMs;
+        }
+        br.steps.push({ fromPct: br.lastPct, toPct: pct, delta, dtMs, dir, tsMs: nowMs });
+        if (br.steps.length > 4) br.steps.shift();
+        let sumDelta = 0;
+        let sumDtMs = 0;
+        for (const s of br.steps) {
+          sumDelta += Math.abs(s.delta);
+          sumDtMs += s.dtMs;
+        }
+        const absRate = sumDtMs > 0 ? (sumDelta / (sumDtMs / 3600000)) : 0;
+        const minPerPct = sumDelta > 0 ? (sumDtMs / 60000) / sumDelta : null;
+        br.ratePctHr = dir > 0 ? absRate : -absRate;
+        br.minPerPct = minPerPct;
+        if (minPerPct && minPerPct > 0) {
+          const remPct = dir > 0 ? Math.max(0, 100 - pct) : Math.max(0, pct);
+          const etaMin = Math.round(remPct * minPerPct);
+          br.etaText = etaMin >= 60 ? `~${(etaMin / 60).toFixed(1)}h to ${dir > 0 ? "100%" : "0%"}` : `~${etaMin}m to ${dir > 0 ? "100%" : "0%"}`;
+        }
+      } else {
+        br.steps = [];
+        br.ratePctHr = dir > 0 ? 1.0 : -1.0;
+        br.minPerPct = null;
+        br.etaText = "Direction detected (long gap)";
+      }
+      br.mode = dir > 0 ? "charging" : "draining";
+      br.lastPct = pct;
+      br.lastChangeMs = nowMs;
+    }
+    br.lastSampleMs = nowMs;
+
+    const fmt = formatBatRateCompact(br);
+    const ts = new Date(nowMs).toTimeString().slice(0, 8);
+    if (state.telemetryMetrics["watch.power_rate"]) {
+      const m = state.telemetryMetrics["watch.power_rate"];
+      m.value = `${fmt.rateTxt} (${fmt.etaTxt})`;
+      m.status = "live";
+      m.updated_ts = ts;
+      m.source_channel = br.src;
+      m.samples = (m.samples || 0) + 1;
+    }
+    if (state.telemetryMetrics["watch.charge_state"]) {
+      const m = state.telemetryMetrics["watch.charge_state"];
+      m.value = fmt.stateTxt;
+      m.status = "live";
+      m.updated_ts = ts;
+      m.source_channel = br.src;
+      m.samples = (m.samples || 0) + 1;
+    }
+    renderDualPowerRateBadge();
+  }
+
   function updateDualChargeBadge(targetPath, reasonText) {
     const badge = document.getElementById("dualChargeStateBadge");
     const stat = document.getElementById("dualChargeAutoStatus");
@@ -5978,6 +6120,7 @@ python -m boat_lab serve --port 8765</pre>
       }
     }
     if (stat && reasonText) stat.textContent = reasonText;
+    renderDualPowerRateBadge();
   }
 
   async function switchDualDialSlot(targetPath, reasonText) {
@@ -6007,19 +6150,21 @@ python -m boat_lab serve --port 8765</pre>
   }
 
   async function captureRcspChargeProbeSnapshot() {
-    const snap = { op03: {}, op07ff: {} };
+    const snap = { op03: {}, op07ff: {}, op07bt: {} };
     const r03 = await rcspRequest(0xc0, 0x03, new Uint8Array([0xff, 0xff, 0xff, 0xff]), 4000).catch(() => null);
     if (r03 && r03.status === 0 && r03.payload.length) {
       for (const t of parseRcspTlvQuick(r03.payload)) {
         snap.op03[t.type] = toHex(t.val);
       }
     }
-    const r07 = await rcspRequest(0xc0, 0x07, new Uint8Array([0xff, 0x00, 0x00, 0x00, 0xff]), 4000).catch(() => null);
-    if (r07 && r07.status === 0 && r07.payload.length) {
-      let tlvs = parseRcspTlvQuick(r07.payload);
-      if (!tlvs.length && r07.payload.length >= 2) tlvs = parseRcspTlvQuick(r07.payload.subarray(1));
-      for (const t of tlvs) {
-        snap.op07ff[t.type] = toHex(t.val);
+    for (const [grp, fn] of [["op07ff", 0xff], ["op07bt", 0x00]]) {
+      const r07 = await rcspRequest(0xc0, 0x07, new Uint8Array([fn, 0xff, 0xff, 0xff, 0xff]), 4000).catch(() => null);
+      if (r07 && r07.status === 0 && r07.payload.length) {
+        let tlvs = parseRcspTlvQuick(r07.payload);
+        if (!tlvs.length && r07.payload.length >= 2) tlvs = parseRcspTlvQuick(r07.payload.subarray(1));
+        for (const t of tlvs) {
+          snap[grp][t.type] = toHex(t.val);
+        }
       }
     }
     return snap;
@@ -6027,7 +6172,7 @@ python -m boat_lab serve --port 8765</pre>
 
   function findFirstTlvByteDiff(snapA, snapB) {
     const diffs = [];
-    for (const [grp, op] of [["op03", 0x03], ["op07ff", 0x07]]) {
+    for (const [grp, op, fn] of [["op03", 0x03, null], ["op07ff", 0x07, 0xff], ["op07bt", 0x07, 0x00]]) {
       const keys = new Set([...Object.keys(snapA[grp] || {}), ...Object.keys(snapB[grp] || {})]);
       for (const k of keys) {
         const aHex = (snapA[grp] || {})[k] || "";
@@ -6040,11 +6185,13 @@ python -m boat_lab serve --port 8765</pre>
           if (aBytes[idx] !== bBytes[idx]) {
             diffs.push({
               op,
+              func: fn,
               tlvType: Number(k),
+              valLen: Math.max(aBytes.length, bBytes.length),
               byteIdx: idx,
               unpluggedVal: aBytes[idx] ?? 0,
               pluggedVal: bBytes[idx] ?? 0,
-              label: `0x${op.toString(16).padStart(2, "0")} TLV 0x${Number(k).toString(16).padStart(2, "0")}[${idx}]: 0x${(aBytes[idx] ?? 0).toString(16).padStart(2, "0")}→0x${(bBytes[idx] ?? 0).toString(16).padStart(2, "0")}`,
+              label: `0x${op.toString(16).padStart(2, "0")}${fn !== null ? `(0x${fn.toString(16).padStart(2, "0")})` : ""} TLV 0x${Number(k).toString(16).padStart(2, "0")}[${idx}]: 0x${(aBytes[idx] ?? 0).toString(16).padStart(2, "0")}→0x${(bBytes[idx] ?? 0).toString(16).padStart(2, "0")}`,
             });
           }
         }
@@ -6058,7 +6205,7 @@ python -m boat_lab serve --port 8765</pre>
     const rule = state.dualChargeRule;
     if (rule && tlvs && op === rule.op) {
       for (const t of tlvs) {
-        if (t.type === rule.tlvType && t.val.length > rule.byteIdx) {
+        if (t.type === rule.tlvType && t.val.length > rule.byteIdx && (!rule.valLen || t.val.length <= rule.valLen + 1)) {
           const curVal = t.val[rule.byteIdx];
           if (curVal === rule.pluggedVal) {
             if (autoOn && state.dualChargeTarget !== "/WATCH5") {
@@ -6082,11 +6229,12 @@ python -m boat_lab serve --port 8765</pre>
     if (Number.isFinite(batNum) && batNum >= 0 && batNum <= 100) {
       const prev = state.dualChargeLastPct;
       state.dualChargeLastPct = batNum;
-      if (prev !== null && batNum !== prev && autoOn) {
+      const fmt = formatBatRateCompact(state.batRate);
+      if (autoOn && prev !== null && batNum !== prev) {
         if (batNum > prev && state.dualChargeTarget !== "/WATCH5") {
-          switchDualDialSlot("/WATCH5", `Battery rose ${prev}%→${batNum}% → /WATCH5 Pastel Green`);
+          switchDualDialSlot("/WATCH5", `Charging detected (${prev}%→${batNum}%, ${fmt.rateTxt}) → /WATCH5 Pastel Green`);
         } else if (batNum < prev && state.dualChargeTarget !== "/WATCH4") {
-          switchDualDialSlot("/WATCH4", `Battery dropped ${prev}%→${batNum}% → /WATCH4 Blue Alert`);
+          switchDualDialSlot("/WATCH4", `Draining detected (${prev}%→${batNum}%, ${fmt.rateTxt}) → /WATCH4 Blue Alert`);
         }
       }
     }
@@ -6100,6 +6248,7 @@ python -m boat_lab serve --port 8765</pre>
     const autoOn = Boolean(document.getElementById("chkDualChargeAuto")?.checked);
     if (!autoOn) return;
     state.dualChargePollTimer = setInterval(async () => {
+      renderDualPowerRateBadge();
       if (!document.getElementById("chkDualChargeAuto")?.checked) {
         syncDualChargePollTimer();
         return;
@@ -6109,10 +6258,12 @@ python -m boat_lab serve --port 8765</pre>
       if (isAudioSafeMode() && document.visibilityState === "hidden") return;
       state.rcspActionBusy = true;
       try {
+        if (state.sigBatChar) await readSigCharacteristicQuick(state.sigBatChar).catch(() => null);
         await ensureRcspAuthed();
         await rcspRequest(0xc0, 0x03, new Uint8Array([0xff, 0xff, 0xff, 0xff]), 3500).catch(() => null);
         if (state.dualChargeRule && state.dualChargeRule.op === 0x07 && isGattConnected()) {
-          await rcspRequest(0xc0, 0x07, new Uint8Array([0xff, 0x00, 0x00, 0x00, 0xff]), 3500).catch(() => null);
+          const fn = Number.isInteger(state.dualChargeRule.func) ? state.dualChargeRule.func : 0xff;
+          await rcspRequest(0xc0, 0x07, new Uint8Array([fn, 0xff, 0xff, 0xff, 0xff]), 3500).catch(() => null);
         }
       } catch (_e) {
       } finally {
@@ -6124,10 +6275,21 @@ python -m boat_lab serve --port 8765</pre>
   document.getElementById("chkDualChargeAuto").addEventListener("change", () => {
     syncDualChargePollTimer();
     const on = document.getElementById("chkDualChargeAuto").checked;
+    const fmt = formatBatRateCompact(state.batRate);
+    if (on) {
+      if (state.batRate.mode === "charging" && state.dualChargeTarget !== "/WATCH5") {
+        switchDualDialSlot("/WATCH5", `Charging speed (${fmt.rateTxt}) → /WATCH5 Pastel Green`);
+        return;
+      }
+      if (state.batRate.mode === "draining" && state.dualChargeTarget !== "/WATCH4") {
+        switchDualDialSlot("/WATCH4", `Draining speed (${fmt.rateTxt}) → /WATCH4 Blue Alert`);
+        return;
+      }
+    }
     updateDualChargeBadge(state.dualChargeTarget, on
       ? (state.dualChargeRule
-        ? `Auto-Switch ON (5s poll, rule: ${state.dualChargeRule.label} + ±1% trend)`
-        : "Auto-Switch ON (5s poll, +1% rise → /WATCH5 Green, -1% drop → /WATCH4 Blue)")
+        ? `Auto-Switch ON (5s poll, rule: ${state.dualChargeRule.label} + ±1% speed)`
+        : "Auto-Switch ON (5s poll, +%/hr → /WATCH5 Green, -%/hr → /WATCH4 Blue)")
       : "Auto-Switch paused.");
   });
 
@@ -6145,7 +6307,8 @@ python -m boat_lab serve --port 8765</pre>
     const stat = document.getElementById("dualChargeAutoStatus");
     await runGuardedRcspAction(stat, "Snapshot failed", "DUAL_CHG", async () => {
       state.dualChargeUnpluggedSnap = await captureRcspChargeProbeSnapshot();
-      const s = `Unplugged snapshot captured: 0x03(${Object.keys(state.dualChargeUnpluggedSnap.op03).length} TLVs) + 0x07(ff)(${Object.keys(state.dualChargeUnpluggedSnap.op07ff).length} TLVs). Now attach charger & click 2.`;
+      const sn = state.dualChargeUnpluggedSnap;
+      const s = `Unplugged snapshot: 0x03(${Object.keys(sn.op03).length}) + 0x07(ff)(${Object.keys(sn.op07ff).length}) + 0x07(00)(${Object.keys(sn.op07bt).length}) TLVs. Now attach charger & click 2.`;
       stat.textContent = s;
       debugLog("INFO", "DUAL_CHG", s);
     });
@@ -6236,6 +6399,8 @@ python -m boat_lab serve --port 8765</pre>
   // ---------------- PHONE <-> WATCH BIDIRECTIONAL TELEMETRY SYNCER ----------------
   const TELEMETRY_CATALOG_DEFAULTS = [
     { key: "watch.battery_pct", label: "Watch Battery Level", direction: "Watch -> Phone", channel: "SIG 0x2A19 / RCSP 0x03", category: "power" },
+    { key: "watch.power_rate", label: "Watch Charge / Drain Speed", direction: "Watch -> Phone", channel: "Live Rate Engine (%/hr)", category: "power" },
+    { key: "watch.charge_state", label: "Watch Power Trend State", direction: "Watch -> Phone", channel: "RCSP/SIG Delta + TLV", category: "power" },
     { key: "phone.battery_pct", label: "Phone Host Battery", direction: "Phone Host", channel: "Android Battery API", category: "power" },
     { key: "clock.watch_time", label: "Watch RTC Clock", direction: "Watch -> Phone", channel: "RCSP 0x07 (RTC/BT)", category: "clock" },
     { key: "clock.phone_time", label: "Phone Reference Clock", direction: "Phone Host", channel: "Local OS Clock", category: "clock" },
@@ -6619,6 +6784,7 @@ python -m boat_lab serve --port 8765</pre>
     if (mergedFields["watch.battery_pct"]) {
       const batNum = parseInt(String(mergedFields["watch.battery_pct"]), 10);
       if (Number.isFinite(batNum) && batNum >= 0 && batNum <= 100) {
+        updateBatteryPowerRate(batNum, channel || direction);
         if (typeof onDischargerBatterySample === "function") {
           onDischargerBatterySample(batNum, channel || direction);
         }
@@ -6692,6 +6858,14 @@ python -m boat_lab serve --port 8765</pre>
     const setTxt = (id, val) => { const el = document.getElementById(id); if (el) el.textContent = val; };
     setTxt("telWatchBat", m["watch.battery_pct"]?.value || "--%");
     setTxt("telWatchBatSrc", m["watch.battery_pct"]?.source_channel || "SIG 0x2A19 / RCSP 0x03");
+    const rateFmt = formatBatRateCompact(state.batRate);
+    const telRateEl = document.getElementById("telWatchBatRate");
+    if (telRateEl) {
+      telRateEl.textContent = state.batRate.mode === "waiting"
+        ? (m["watch.power_rate"]?.value && m["watch.power_rate"].value !== "--" ? m["watch.power_rate"].value : "Speed: waiting for ±1%")
+        : `${rateFmt.rateTxt} · ${rateFmt.etaTxt}`;
+      telRateEl.style.color = rateFmt.colorHex;
+    }
     setTxt("telPhoneBat", m["phone.battery_pct"]?.value || "--%");
     setTxt("telWatchClock", m["clock.watch_time"]?.value && m["clock.watch_time"].value !== "--" ? m["clock.watch_time"].value : (m["clock.sync_status"]?.value || "--"));
     setTxt("telClockDrift", `Drift: ${m["clock.drift_sec"]?.value || "unknown"} | Sync: ${m["clock.sync_status"]?.value || "--"}`);
@@ -7333,10 +7507,20 @@ python -m boat_lab serve --port 8765</pre>
     if (srcEl) srcEl.textContent = disState.simMode ? "Mock Watch Simulator" : `Source: ${disState.curSrc}`;
 
     if (disState.startBat !== null && disState.curBat !== null) {
-      const diff = disState.startBat - disState.curBat;
-      dropEl.textContent = `${disState.startBat}% -> -${Math.max(0, diff)}%`;
+      const diff = disState.curBat - disState.startBat;
+      if (diff > 0) {
+        dropEl.textContent = `${disState.startBat}% → +${diff}%`;
+        dropEl.style.color = "#60f090";
+      } else if (diff < 0) {
+        dropEl.textContent = `${disState.startBat}% → ${diff}%`;
+        dropEl.style.color = "#38bdf8";
+      } else {
+        dropEl.textContent = `${disState.startBat}% → 0%`;
+        dropEl.style.color = "#cbd5e1";
+      }
     } else {
       dropEl.textContent = "--";
+      dropEl.style.color = "#cbd5e1";
     }
 
     const elapsedMs = disState.running && disState.startedAtMs ? Math.max(1000, Date.now() - disState.startedAtMs) : 0;
@@ -7344,21 +7528,29 @@ python -m boat_lab serve --port 8765</pre>
     const pps = elapsedMs > 0 ? (disState.txCount / (elapsedMs / 1000)).toFixed(1) : "0.0";
     if (txEl) txEl.textContent = `Bursts: ${disState.txCount} (${pps} pkt/s)`;
 
-    if (disState.running && disState.startBat !== null && disState.curBat !== null && elapsedMs >= 10000) {
-      const dropped = disState.startBat - disState.curBat;
-      if (dropped > 0) {
+    const brFmt = formatBatRateCompact(state.batRate);
+    if (state.batRate.mode === "charging" || state.batRate.mode === "draining") {
+      rateEl.textContent = brFmt.rateTxt;
+      rateEl.style.color = brFmt.colorHex;
+      etaEl.textContent = brFmt.etaTxt;
+    } else if (disState.running && disState.startBat !== null && disState.curBat !== null && elapsedMs >= 10000) {
+      const delta = disState.curBat - disState.startBat;
+      if (delta !== 0) {
         const hrs = elapsedMs / 3600000;
-        const rate = dropped / hrs;
-        rateEl.textContent = `${rate.toFixed(1)} %/hr`;
-        const minPerPct = (elapsedMs / 60000) / dropped;
-        etaEl.textContent = `~${minPerPct.toFixed(1)} min per 1%`;
+        const rate = Math.abs(delta) / hrs;
+        const minPerPct = (elapsedMs / 60000) / Math.abs(delta);
+        rateEl.textContent = delta > 0 ? `▲ +${rate.toFixed(1)} %/hr` : `▼ -${rate.toFixed(1)} %/hr`;
+        rateEl.style.color = delta > 0 ? "#60f090" : "#38bdf8";
+        etaEl.textContent = `~${formatPerPctDuration(minPerPct)} per ${delta > 0 ? "+1%" : "-1%"}`;
       } else {
         rateEl.textContent = "Measuring...";
-        etaEl.textContent = "Waiting for first -1% tick";
+        rateEl.style.color = "#cbd5e1";
+        etaEl.textContent = "Waiting for next ±1% tick";
       }
-    } else if (!disState.running) {
-      rateEl.textContent = "-- %/hr";
-      etaEl.textContent = "Idle";
+    } else {
+      rateEl.textContent = brFmt.rateTxt;
+      rateEl.style.color = brFmt.colorHex;
+      etaEl.textContent = brFmt.etaTxt;
     }
 
     if (badge) {
@@ -7384,11 +7576,12 @@ python -m boat_lab serve --port 8765</pre>
         disState.lastDropMs = nowMs;
         const desc = describeVernierCheckpoint(pct);
         appendDischargerLogRow(`Baseline ${pct}%`, "00:00", `${desc.deg}° (${desc.landmark})`, `${desc.tier} · ${disState.curSrc}`);
-      } else if (pct < disState.lastDropPct) {
+      } else if (pct !== disState.lastDropPct) {
         const stepMs = nowMs - (disState.lastDropMs || disState.startedAtMs);
         const desc = describeVernierCheckpoint(pct);
+        const dirLbl = pct > disState.lastDropPct ? "▲ Charging" : "▼ Drain";
         appendDischargerLogRow(
-          `${disState.lastDropPct}% -> ${pct}%`,
+          `${dirLbl} ${disState.lastDropPct}% -> ${pct}%`,
           formatDurationMMSS(stepMs),
           `${desc.deg}° (${desc.landmark})`,
           `${desc.tier} · ${disState.curSrc}`,
