@@ -2573,6 +2573,31 @@ class TestRcspProtocol(unittest.TestCase):
             self.assertEqual(fname, "telemetry_log.csv")
             self.assertIn("2026-12-15 20:00:00", csv_bytes.decode("utf-8"))
 
+    def test_dual_switcher_hardening_and_mono_green_theme(self) -> None:
+        html = (Path(__file__).resolve().parents[1] / "web" / "index.html").read_text(encoding="utf-8")
+        # 1. Deadlock-free pending switch queue + flush in poll finally
+        self.assertIn("dualChargePendingSwitch", html)
+        self.assertIn("function requestOrQueueDualSwitch(", html)
+        self.assertIn("function flushPendingDualSwitch()", html)
+        # 2. Active-slot sync/verify + persistence + new buttons
+        self.assertIn("function syncDualActiveSlot(", html)
+        self.assertIn("btnDualSyncActive", html)
+        self.assertIn("btnDualClearRule", html)
+        self.assertIn("boat_lab_dual_rule", html)
+        self.assertIn("boat_lab_dual_target", html)
+        self.assertIn("boat_lab_dual_auto", html)
+        self.assertIn("dualChargeCooldownMs", html)
+        self.assertIn("evaluateDualChargeSignals({ batNum: rcspBatNum, op: 0x03, tlvs: tlvs03 })", html)
+        self.assertIn("evaluateDualChargeSignals({ op: 0x07, func: state.dualChargeLast07Func, tlvs })", html)
+        # 3. Full Charging Mono Green (#60F090) theme tokens + quick toggle + % chips
+        self.assertIn("const isMonoGreen = (opts.bezelPalette || \"blue_alert\") === \"green_charge\";", html)
+        self.assertIn("btnWfQuickBlue", html)
+        self.assertIn("btnWfQuickMonoGreen", html)
+        self.assertIn("wf-pct-chip", html)
+        self.assertIn("#072417", html)
+        self.assertIn("#bbf7d0", html)
+        self.assertIn("applyStudioThemePreset", html)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -978,6 +978,19 @@ python -m boat_lab serve --port 8765</pre>
               </select>
             </div>
           </div>
+          <div class="row" style="margin-top:6px;align-items:center;">
+            <button id="btnWfQuickBlue" type="button" class="btn" style="flex:1 1 120px;border-color:#00ccff;color:#7dd3fc;">Blue Alert Dial</button>
+            <button id="btnWfQuickMonoGreen" type="button" class="btn good" style="flex:1 1 150px;border-color:#60f090;color:#60f090;">Charging Mono Green (#60F090)</button>
+          </div>
+          <div class="row" style="margin-top:5px;gap:4px;align-items:center;">
+            <span class="muted small" style="margin-right:2px;">Preview %:</span>
+            <button type="button" class="btn wf-pct-chip" data-pct="9" style="padding:2px 7px;font-size:11px;">9%</button>
+            <button type="button" class="btn wf-pct-chip" data-pct="10" style="padding:2px 7px;font-size:11px;">10%</button>
+            <button type="button" class="btn wf-pct-chip" data-pct="25" style="padding:2px 7px;font-size:11px;">25%</button>
+            <button type="button" class="btn wf-pct-chip" data-pct="50" style="padding:2px 7px;font-size:11px;">50%</button>
+            <button type="button" class="btn wf-pct-chip" data-pct="92" style="padding:2px 7px;font-size:11px;">92%</button>
+            <button type="button" class="btn wf-pct-chip" data-pct="100" style="padding:2px 7px;font-size:11px;">100%</button>
+          </div>
           <div id="wfConfigSummary" class="small" style="margin-top:4px;color:#38bdf8;">Config: 360° · Neon Blue Alert · Cyan Rail · 1% Vernier</div>
           <label for="wfResfsTemplate" style="margin-top:6px;">Base Template Watchface (Clock / Battery / HR)</label>
           <select id="wfResfsTemplate" class="wf-tpl-select">
@@ -1258,8 +1271,10 @@ python -m boat_lab serve --port 8765</pre>
         <div class="row" style="margin-top:6px;">
           <button id="btnDualSwapWatch4" class="btn">Use `/WATCH4` (Blue)</button>
           <button id="btnDualSwapWatch5" class="btn good">Use `/WATCH5` (Green)</button>
+          <button id="btnDualSyncActive" class="btn">Sync Active Slot</button>
           <button id="btnDualSnapUnplugged" class="btn">1. Snapshot Unplugged TLV</button>
           <button id="btnDualDiffPlugged" class="btn">2. Check Plugged TLV Diff</button>
+          <button id="btnDualClearRule" class="btn danger">Clear Rule</button>
         </div>
         <label style="display:flex;align-items:center;gap:8px;margin-top:8px;">
           <input id="chkDualChargeAuto" type="checkbox" style="width:auto;">
@@ -1408,6 +1423,10 @@ python -m boat_lab serve --port 8765</pre>
     dualChargeRule: null,
     dualChargePollTimer: null,
     dualChargeSwitchBusy: false,
+    dualChargePendingSwitch: null,
+    dualChargeLastSwitchMs: 0,
+    dualChargeCooldownMs: 20000,
+    dualChargeLast07Func: null,
     batRate: {
       anchorPct: null,
       anchorMs: 0,
@@ -3352,7 +3371,7 @@ python -m boat_lab serve --port 8765</pre>
     const showWallpaperTicks = opts.wallpaperTicks !== false;
 
     if (showWallpaperTicks) {
-      drawWallpaperTicks(ctx, accent);
+      drawWallpaperTicks(ctx, bezelPalette === "green_charge" ? PASTEL_CHARGE_GREEN : accent);
     }
 
     let mainColor = accent;
@@ -3456,7 +3475,7 @@ python -m boat_lab serve --port 8765</pre>
         if (!isWatch2Vernier && litBoxes < effSegs) {
           const tx = cx + Math.cos(fillAng) * 111;
           const ty = cy + Math.sin(fillAng) * 111;
-          ctx.fillStyle = "#e0f7ff";
+          ctx.fillStyle = bezelPalette === "green_charge" ? "#bbf7d0" : "#e0f7ff";
           ctx.beginPath();
           ctx.arc(tx, ty, 1.6, 0, Math.PI * 2);
           ctx.fill();
@@ -3542,6 +3561,7 @@ python -m boat_lab serve --port 8765</pre>
   function drawHoloGlobeScene(ctx, accent, label, mode, pct, angleDeg, opts = {}) {
     const animMode = opts.animMode || "static";
     const forExport = Boolean(opts.forExport);
+    const isMonoGreen = (opts.bezelPalette || "blue_alert") === "green_charge";
     const isWatch2Live = animMode === "watch2_live_1pct";
     const isWatch2Ring = animMode === "watch2_10seg_ring";
     const isWatch2Probe = animMode === "watch2_1pct_probe";
@@ -3556,18 +3576,24 @@ python -m boat_lab serve --port 8765</pre>
 
     if (!state.wfSourceImage) {
       const bg = ctx.createRadialGradient(cx, cy, 8, 120, 120, 125);
-      bg.addColorStop(0, "#092338");
-      bg.addColorStop(0.65, "#050d1a");
-      bg.addColorStop(1, "#020409");
+      if (isMonoGreen) {
+        bg.addColorStop(0, "#072417");
+        bg.addColorStop(0.65, "#031009");
+        bg.addColorStop(1, "#020604");
+      } else {
+        bg.addColorStop(0, "#092338");
+        bg.addColorStop(0.65, "#050d1a");
+        bg.addColorStop(1, "#020409");
+      }
       ctx.fillStyle = bg;
       ctx.fillRect(0, 0, 240, 240);
     } else {
-      ctx.fillStyle = "rgba(3, 8, 18, 0.64)";
+      ctx.fillStyle = isMonoGreen ? "rgba(2, 14, 8, 0.64)" : "rgba(3, 8, 18, 0.64)";
       ctx.fillRect(0, 0, 240, 240);
     }
 
     // Inner radar calibration ring
-    ctx.strokeStyle = "rgba(56, 189, 248, 0.12)";
+    ctx.strokeStyle = isMonoGreen ? "rgba(96, 240, 144, 0.14)" : "rgba(56, 189, 248, 0.12)";
     ctx.lineWidth = 1;
     for (const r of [72, 90]) {
       ctx.beginPath();
@@ -3580,8 +3606,13 @@ python -m boat_lab serve --port 8765</pre>
 
     // Hologram outer sphere glow
     const glow = ctx.createRadialGradient(cx, cy, 10, cx, cy, radius + 12);
-    glow.addColorStop(0, "rgba(56, 189, 248, 0.20)");
-    glow.addColorStop(0.85, "rgba(14, 165, 233, 0.08)");
+    if (isMonoGreen) {
+      glow.addColorStop(0, "rgba(96, 240, 144, 0.22)");
+      glow.addColorStop(0.85, "rgba(34, 197, 94, 0.09)");
+    } else {
+      glow.addColorStop(0, "rgba(56, 189, 248, 0.20)");
+      glow.addColorStop(0.85, "rgba(14, 165, 233, 0.08)");
+    }
     glow.addColorStop(1, "rgba(0, 0, 0, 0)");
     ctx.fillStyle = glow;
     ctx.beginPath();
@@ -3597,7 +3628,9 @@ python -m boat_lab serve --port 8765</pre>
         const pt = projectGlobePoint(lat, lon, tiltRad, radius, cx, cy);
         if (prev) {
           const front = pt.z > 0 && prev.z > 0;
-          ctx.strokeStyle = front ? "rgba(125, 211, 252, 0.85)" : "rgba(56, 189, 248, 0.18)";
+          ctx.strokeStyle = isMonoGreen
+            ? (front ? "rgba(134, 239, 172, 0.88)" : "rgba(96, 240, 144, 0.18)")
+            : (front ? "rgba(125, 211, 252, 0.85)" : "rgba(56, 189, 248, 0.18)");
           ctx.lineWidth = front ? (latDeg === 0 ? 1.5 : 1.0) : 0.7;
           ctx.beginPath();
           ctx.moveTo(prev.x, prev.y);
@@ -3617,7 +3650,9 @@ python -m boat_lab serve --port 8765</pre>
         const pt = projectGlobePoint(lat, lon, tiltRad, radius, cx, cy);
         if (prev) {
           const front = pt.z > 0 && prev.z > 0;
-          ctx.strokeStyle = front ? "rgba(56, 189, 248, 0.82)" : "rgba(56, 189, 248, 0.16)";
+          ctx.strokeStyle = isMonoGreen
+            ? (front ? "rgba(96, 240, 144, 0.82)" : "rgba(96, 240, 144, 0.16)")
+            : (front ? "rgba(56, 189, 248, 0.82)" : "rgba(56, 189, 248, 0.16)");
           ctx.lineWidth = front ? 1.0 : 0.7;
           ctx.beginPath();
           ctx.moveTo(prev.x, prev.y);
@@ -3637,10 +3672,10 @@ python -m boat_lab serve --port 8765</pre>
     }
     if (dockClockBottom) {
       // Bottom dock for WATCH3 native HH:MM + Date sprites (top arch at (56,4,128x24) renders live on bezel perimeter)
-      ctx.fillStyle = "rgba(4, 10, 22, 0.68)";
+      ctx.fillStyle = isMonoGreen ? "rgba(2, 14, 8, 0.72)" : "rgba(4, 10, 22, 0.68)";
       ctx.fillRect(70, 168, 100, 52);
       if (!forExport) {
-        ctx.fillStyle = "rgba(186, 230, 253, 0.35)";
+        ctx.fillStyle = isMonoGreen ? "rgba(187, 247, 208, 0.42)" : "rgba(186, 230, 253, 0.35)";
         ctx.font = "bold 22px monospace";
         ctx.textAlign = "center";
         ctx.fillText("12:45", 120, 198);
@@ -3649,7 +3684,7 @@ python -m boat_lab serve --port 8765</pre>
       }
     } else if (isWatch2Any) {
       // Backdrop contrast panels for WATCH2 native HH:MM (y=86..146), HR (158,58), Date (y=153..174)
-      ctx.fillStyle = "rgba(2, 6, 16, 0.72)";
+      ctx.fillStyle = isMonoGreen ? "rgba(2, 14, 8, 0.76)" : "rgba(2, 6, 16, 0.72)";
       ctx.fillRect(26, 84, 188, 64);
       ctx.fillRect(78, 151, 106, 24);
       ctx.fillRect(154, 56, 56, 24);
@@ -3660,18 +3695,18 @@ python -m boat_lab serve --port 8765</pre>
           [106, "R"],
         ];
         for (const [bx, tag] of probeSlots) {
-          ctx.fillStyle = "rgba(2, 6, 16, 0.85)";
+          ctx.fillStyle = isMonoGreen ? "rgba(2, 14, 8, 0.88)" : "rgba(2, 6, 16, 0.85)";
           ctx.fillRect(bx, 56, 40, 24);
-          ctx.strokeStyle = "rgba(56, 189, 248, 0.45)";
+          ctx.strokeStyle = isMonoGreen ? "rgba(96, 240, 144, 0.45)" : "rgba(56, 189, 248, 0.45)";
           ctx.lineWidth = 1;
           ctx.strokeRect(bx + 0.5, 56.5, 39, 23);
-          ctx.fillStyle = "#7dd3fc";
+          ctx.fillStyle = isMonoGreen ? "#86efac" : "#7dd3fc";
           ctx.font = "bold 8px monospace";
           ctx.textAlign = "center";
           ctx.fillText(tag, bx + 20, 52);
         }
         if (!forExport) {
-          ctx.fillStyle = "rgba(224, 247, 255, 0.85)";
+          ctx.fillStyle = isMonoGreen ? "rgba(220, 252, 231, 0.90)" : "rgba(224, 247, 255, 0.85)";
           ctx.font = "bold 12px monospace";
           ctx.textAlign = "left";
           ctx.fillText(String(Math.round(pct)), 24, 72);
@@ -3682,7 +3717,7 @@ python -m boat_lab serve --port 8765</pre>
         }
       }
       if (!forExport) {
-        ctx.fillStyle = "rgba(186, 230, 253, 0.42)";
+        ctx.fillStyle = isMonoGreen ? "rgba(187, 247, 208, 0.48)" : "rgba(186, 230, 253, 0.42)";
         ctx.font = "bold 36px monospace";
         ctx.textAlign = "center";
         ctx.fillText("12 45", 120, 128);
@@ -3700,7 +3735,7 @@ python -m boat_lab serve --port 8765</pre>
     const fwIdx = Math.min(bezelLayers - 1, Math.floor((Math.max(0, Math.min(100, pct)) * bezelLayers) / 101));
     const litBoxes = (bezelLayers === 6 && bezelSegs === 10) ? [1, 2, 4, 6, 8, 10][fwIdx] : (fwIdx + 1);
 
-    ctx.fillStyle = "rgba(4, 10, 22, 0.88)";
+    ctx.fillStyle = isMonoGreen ? "rgba(2, 12, 7, 0.90)" : "rgba(4, 10, 22, 0.88)";
     ctx.beginPath();
     ctx.arc(64, pillY, 11, Math.PI * 0.5, Math.PI * 1.5);
     ctx.arc(176, pillY, 11, -Math.PI * 0.5, Math.PI * 0.5);
@@ -3733,7 +3768,7 @@ python -m boat_lab serve --port 8765</pre>
         if (liveNumeric) {
           ctx.font = "bold 13px monospace";
           ctx.textAlign = "left";
-          ctx.fillStyle = "#e0f7ff";
+          ctx.fillStyle = isMonoGreen ? "#dcfce7" : "#e0f7ff";
           ctx.fillText(String(Math.round(pct)), 75, pillY + 4.5);
         } else {
           drawPillRatedMeter(ctx, litBoxes, bezelSegs, mainColor, mainColor);
@@ -3756,7 +3791,7 @@ python -m boat_lab serve --port 8765</pre>
     }
     ctx.font = "bold 10px monospace";
     ctx.textAlign = "right";
-    ctx.fillStyle = "#bae6fd";
+    ctx.fillStyle = isMonoGreen ? "#bbf7d0" : "#bae6fd";
     ctx.fillText((label || "SYS:LUNAR").slice(0, isWatch2Any ? 8 : 10), 179, pillY + 3);
   }
 
@@ -3848,7 +3883,8 @@ python -m boat_lab serve --port 8765</pre>
       if (cfgEl) {
         const palLabel = bezelPalette === "blue_alert"
           ? "DischargingBlue"
-          : (bezelPalette === "green_charge" ? "PastelGreenCharge" : "Spectrum");
+          : (bezelPalette === "green_charge" ? "MonoGreenCharge (#60F090)" : "Spectrum");
+        cfgEl.style.color = bezelPalette === "green_charge" ? "#60f090" : (bezelPalette === "blue_alert" ? "#38bdf8" : "#c084fc");
         cfgEl.textContent = `Active Config: ${bezelSpanDeg}° · ${layerSpec.label} · ${palLabel} · ${bezelStyle} · 3.6px slim beam`;
       }
     }
@@ -4191,6 +4227,27 @@ python -m boat_lab serve --port 8765</pre>
     if (!el) return;
     el.addEventListener("input", renderStudioCanvas);
     el.addEventListener("change", renderStudioCanvas);
+  });
+  function applyStudioThemePreset(paletteVal) {
+    const palEl = document.getElementById("wfBezelPalette");
+    const accEl = document.getElementById("wfAccentColor");
+    const ringEl = document.getElementById("wfRingMode");
+    const isGreen = paletteVal === "green_charge";
+    if (palEl) palEl.value = isGreen ? "green_charge" : "blue_alert";
+    if (accEl) accEl.value = isGreen ? "#60f090" : "#00ccff";
+    if (ringEl) ringEl.value = isGreen ? "charging" : "battery";
+    if (typeof syncCustomSelects === "function") syncCustomSelects();
+    try { localStorage.setItem("boat_lab_wf_palette", isGreen ? "green_charge" : "blue_alert"); } catch (_e) {}
+    renderStudioCanvas();
+  }
+  document.getElementById("btnWfQuickBlue")?.addEventListener("click", () => applyStudioThemePreset("blue_alert"));
+  document.getElementById("btnWfQuickMonoGreen")?.addEventListener("click", () => applyStudioThemePreset("green_charge"));
+  document.querySelectorAll(".wf-pct-chip").forEach((chip) => {
+    chip.addEventListener("click", () => {
+      const pctEl = document.getElementById("wfBatteryPct");
+      if (pctEl) pctEl.value = String(chip.dataset.pct || 92);
+      renderStudioCanvas();
+    });
   });
   document.getElementById("btnWfSpinToggle").addEventListener("click", () => {
     if (studioAnimId !== null) stopStudioSpin();
@@ -6104,16 +6161,35 @@ python -m boat_lab serve --port 8765</pre>
     renderDualPowerRateBadge();
   }
 
+  function persistDualChargeState() {
+    try {
+      if (state.dualChargeRule) localStorage.setItem("boat_lab_dual_rule", JSON.stringify(state.dualChargeRule));
+      else localStorage.removeItem("boat_lab_dual_rule");
+      if (state.dualChargeTarget) localStorage.setItem("boat_lab_dual_target", state.dualChargeTarget);
+      const autoEl = document.getElementById("chkDualChargeAuto");
+      if (autoEl) localStorage.setItem("boat_lab_dual_auto", autoEl.checked ? "1" : "0");
+    } catch (_e) {}
+  }
+
+  function normalizeWatchfaceSlot(rawTxt) {
+    const up = String(rawTxt || "").toUpperCase().trim();
+    const m = up.match(/\/?(WATCH\d*)/);
+    return m ? `/${m[1]}` : "";
+  }
+
   function updateDualChargeBadge(targetPath, reasonText) {
     const badge = document.getElementById("dualChargeStateBadge");
     const stat = document.getElementById("dualChargeAutoStatus");
     if (badge) {
       if (targetPath === "/WATCH5") {
-        badge.textContent = "Charging → /WATCH5 Green";
+        badge.textContent = "Charging → /WATCH5 Mono Green";
         badge.className = "badge ok";
       } else if (targetPath === "/WATCH4") {
         badge.textContent = "Discharging → /WATCH4 Blue";
         badge.className = "badge warn";
+      } else if (targetPath) {
+        badge.textContent = `Active → ${targetPath}`;
+        badge.className = "badge";
       } else {
         badge.textContent = "Idle";
         badge.className = "badge warn";
@@ -6123,20 +6199,97 @@ python -m boat_lab serve --port 8765</pre>
     renderDualPowerRateBadge();
   }
 
-  async function switchDualDialSlot(targetPath, reasonText) {
+  function requestOrQueueDualSwitch(targetPath, reasonText, { force = false } = {}) {
+    if (!targetPath) return false;
+    const now = Date.now();
+    if (!force) {
+      if (state.dualChargeTarget === targetPath) return false;
+      const sinceLast = now - (state.dualChargeLastSwitchMs || 0);
+      if (state.dualChargeLastSwitchMs && sinceLast < (state.dualChargeCooldownMs || 20000)) {
+        const waitSec = Math.ceil(((state.dualChargeCooldownMs || 20000) - sinceLast) / 1000);
+        debugLog("INFO", "DUAL_CHG", `Cooldown (${waitSec}s left) before auto-switch to ${targetPath}: ${reasonText}`);
+        return false;
+      }
+    }
+    if (state.rcspBulkTransfer || state.wfUploading) return false;
+    // Fix poll/switch deadlock: queue switch if RCSP poll currently holds rcspActionBusy
+    if (state.rcspActionBusy || state.dualChargeSwitchBusy) {
+      state.dualChargePendingSwitch = { targetPath, reasonText, force };
+      debugLog("INFO", "DUAL_CHG", `Queued switch → ${targetPath} (${reasonText})`);
+      return false;
+    }
+    void switchDualDialSlot(targetPath, reasonText, { force });
+    return true;
+  }
+
+  function flushPendingDualSwitch() {
+    const pending = state.dualChargePendingSwitch;
+    if (!pending) return;
+    if (state.rcspActionBusy || state.dualChargeSwitchBusy || state.rcspBulkTransfer || state.wfUploading) return;
+    state.dualChargePendingSwitch = null;
+    if (!pending.force && pending.targetPath === state.dualChargeTarget) return;
+    void switchDualDialSlot(pending.targetPath, pending.reasonText, { force: pending.force });
+  }
+
+  async function syncDualActiveSlot({ quiet = false } = {}) {
+    if (!isGattConnected() || !state.rcspRx || !state.rcspTx) return "";
+    if (state.rcspActionBusy || state.dualChargeSwitchBusy || state.rcspBulkTransfer) return state.dualChargeTarget;
+    state.rcspActionBusy = true;
+    try {
+      await ensureRcspAuthed();
+      const actRsp = await rcspRequest(0xc0, 0x1a, new Uint8Array([0x03, 0x00]), 4000);
+      const activeTxt = decodeActiveFaceTxt(actRsp);
+      const slot = normalizeWatchfaceSlot(activeTxt);
+      if (slot) {
+        state.dualChargeTarget = slot;
+        persistDualChargeState();
+        updateDualChargeBadge(slot, `Synced active slot: ${slot}${activeTxt ? ` (${activeTxt})` : ""}`);
+      } else if (!quiet) {
+        updateDualChargeBadge(state.dualChargeTarget, `Active face readback: "${activeTxt || "(empty)"}"`);
+      }
+      return slot;
+    } catch (err) {
+      if (!quiet) updateDualChargeBadge(state.dualChargeTarget, `Active slot sync note: ${err.message}`);
+      return state.dualChargeTarget;
+    } finally {
+      state.rcspActionBusy = false;
+      flushPendingDualSwitch();
+    }
+  }
+
+  async function switchDualDialSlot(targetPath, reasonText, { force = false } = {}) {
     const statEl = document.getElementById("rcspUploadStatus");
-    if (state.dualChargeSwitchBusy || state.rcspActionBusy || state.rcspBulkTransfer) return false;
-    if (!isGattConnected() || !state.rcspRx || !state.rcspTx) return false;
+    if (state.dualChargeSwitchBusy || state.rcspBulkTransfer || state.wfUploading) return false;
+    if (state.rcspActionBusy) {
+      state.dualChargePendingSwitch = { targetPath, reasonText, force };
+      return false;
+    }
+    if (!isGattConnected() || !state.rcspRx || !state.rcspTx) {
+      updateDualChargeBadge(state.dualChargeTarget, `Cannot switch to ${targetPath}: watch not connected.`);
+      return false;
+    }
     state.dualChargeSwitchBusy = true;
     state.rcspActionBusy = true;
     try {
       await ensureRcspAuthed();
       const rsp = await rcspRequest(0xc0, 0x1a, new Uint8Array([0x03, 0x04, ...asciiPathBytes(targetPath)]), 4500);
       if (rsp.status !== 0) throw new Error(`1A 03 04 ${targetPath} refused (st=0x${rsp.status.toString(16)})`);
+      // Verify watch actually switched via 1A 03 00 readback
+      const actRsp = await rcspRequest(0xc0, 0x1a, new Uint8Array([0x03, 0x00]), 4000).catch(() => null);
+      const actTxt = decodeActiveFaceTxt(actRsp);
+      const actSlot = normalizeWatchfaceSlot(actTxt);
+      if (actSlot && actSlot !== targetPath) {
+        state.dualChargeTarget = actSlot;
+        persistDualChargeState();
+        throw new Error(`Watch stayed on ${actSlot} after 1A 03 04 ${targetPath} (raw="${actTxt}")`);
+      }
       state.dualChargeTarget = targetPath;
-      updateDualChargeBadge(targetPath, reasonText);
-      if (statEl) statEl.textContent = reasonText;
-      debugLog("INFO", "DUAL_CHG", reasonText);
+      state.dualChargeLastSwitchMs = Date.now();
+      persistDualChargeState();
+      const confirmedMsg = `${reasonText}${actTxt ? ` [verified: ${actTxt}]` : ""}`;
+      updateDualChargeBadge(targetPath, confirmedMsg);
+      if (statEl) statEl.textContent = confirmedMsg;
+      debugLog("INFO", "DUAL_CHG", confirmedMsg);
       return true;
     } catch (err) {
       const msg = `Dual switch to ${targetPath} note: ${err.message}`;
@@ -6146,6 +6299,7 @@ python -m boat_lab serve --port 8765</pre>
     } finally {
       state.rcspActionBusy = false;
       state.dualChargeSwitchBusy = false;
+      flushPendingDualSwitch();
     }
   }
 
@@ -6200,42 +6354,48 @@ python -m boat_lab serve --port 8765</pre>
     return diffs;
   }
 
-  function evaluateDualChargeSignals({ batNum = null, op = null, tlvs = null } = {}) {
+  function evaluateDualChargeSignals({ batNum = null, op = null, func = null, tlvs = null } = {}) {
     const autoOn = Boolean(document.getElementById("chkDualChargeAuto")?.checked);
     const rule = state.dualChargeRule;
-    if (rule && tlvs && op === rule.op) {
+    // Priority 1: Verified TLV charging flag rule (matches op + optional 0x07 func)
+    if (rule && tlvs && op === rule.op && (rule.op !== 0x07 || rule.func === null || func === null || func === rule.func)) {
       for (const t of tlvs) {
         if (t.type === rule.tlvType && t.val.length > rule.byteIdx && (!rule.valLen || t.val.length <= rule.valLen + 1)) {
           const curVal = t.val[rule.byteIdx];
           if (curVal === rule.pluggedVal) {
             if (autoOn && state.dualChargeTarget !== "/WATCH5") {
-              switchDualDialSlot("/WATCH5", `TLV trigger (${rule.label}) → /WATCH5 Pastel Green`);
+              requestOrQueueDualSwitch("/WATCH5", `TLV trigger (${rule.label}) → /WATCH5 Mono Green`);
             } else {
-              updateDualChargeBadge("/WATCH5", `TLV indicates CHARGING (${rule.label})`);
+              updateDualChargeBadge(state.dualChargeTarget || "/WATCH5", `TLV indicates CHARGING (${rule.label})`);
             }
             return;
           }
           if (curVal === rule.unpluggedVal) {
             if (autoOn && state.dualChargeTarget !== "/WATCH4") {
-              switchDualDialSlot("/WATCH4", `TLV trigger (${rule.label}) → /WATCH4 Blue Alert`);
+              requestOrQueueDualSwitch("/WATCH4", `TLV trigger (${rule.label}) → /WATCH4 Blue Alert`);
             } else {
-              updateDualChargeBadge("/WATCH4", `TLV indicates DISCHARGING (${rule.label})`);
+              updateDualChargeBadge(state.dualChargeTarget || "/WATCH4", `TLV indicates DISCHARGING (${rule.label})`);
             }
             return;
           }
         }
       }
     }
+    // Priority 2: Unified battery trend / speed engine (RCSP 0x03 TLV 0x01 + SIG 0x2A19)
     if (Number.isFinite(batNum) && batNum >= 0 && batNum <= 100) {
       const prev = state.dualChargeLastPct;
       state.dualChargeLastPct = batNum;
       const fmt = formatBatRateCompact(state.batRate);
-      if (autoOn && prev !== null && batNum !== prev) {
+      if (autoOn && !rule && prev !== null && batNum !== prev) {
         if (batNum > prev && state.dualChargeTarget !== "/WATCH5") {
-          switchDualDialSlot("/WATCH5", `Charging detected (${prev}%→${batNum}%, ${fmt.rateTxt}) → /WATCH5 Pastel Green`);
+          requestOrQueueDualSwitch("/WATCH5", `Charging detected (${prev}%→${batNum}%, ${fmt.rateTxt}) → /WATCH5 Mono Green`);
         } else if (batNum < prev && state.dualChargeTarget !== "/WATCH4") {
-          switchDualDialSlot("/WATCH4", `Draining detected (${prev}%→${batNum}%, ${fmt.rateTxt}) → /WATCH4 Blue Alert`);
+          requestOrQueueDualSwitch("/WATCH4", `Draining detected (${prev}%→${batNum}%, ${fmt.rateTxt}) → /WATCH4 Blue Alert`);
         }
+      } else if (autoOn && !rule && state.batRate.mode === "charging" && state.dualChargeTarget !== "/WATCH5") {
+        requestOrQueueDualSwitch("/WATCH5", `Charging speed (${fmt.rateTxt}) → /WATCH5 Mono Green`);
+      } else if (autoOn && !rule && state.batRate.mode === "draining" && state.dualChargeTarget !== "/WATCH4") {
+        requestOrQueueDualSwitch("/WATCH4", `Draining speed (${fmt.rateTxt}) → /WATCH4 Blue Alert`);
       }
     }
   }
@@ -6263,44 +6423,61 @@ python -m boat_lab serve --port 8765</pre>
         await rcspRequest(0xc0, 0x03, new Uint8Array([0xff, 0xff, 0xff, 0xff]), 3500).catch(() => null);
         if (state.dualChargeRule && state.dualChargeRule.op === 0x07 && isGattConnected()) {
           const fn = Number.isInteger(state.dualChargeRule.func) ? state.dualChargeRule.func : 0xff;
+          state.dualChargeLast07Func = fn;
           await rcspRequest(0xc0, 0x07, new Uint8Array([fn, 0xff, 0xff, 0xff, 0xff]), 3500).catch(() => null);
         }
       } catch (_e) {
       } finally {
         state.rcspActionBusy = false;
+        // Flush any switch queued by responses received during this poll!
+        flushPendingDualSwitch();
       }
     }, 5000);
   }
 
-  document.getElementById("chkDualChargeAuto").addEventListener("change", () => {
+  document.getElementById("chkDualChargeAuto").addEventListener("change", async () => {
+    persistDualChargeState();
     syncDualChargePollTimer();
     const on = document.getElementById("chkDualChargeAuto").checked;
     const fmt = formatBatRateCompact(state.batRate);
     if (on) {
+      if (isGattConnected() && !state.dualChargeTarget) {
+        await syncDualActiveSlot({ quiet: true });
+      }
       if (state.batRate.mode === "charging" && state.dualChargeTarget !== "/WATCH5") {
-        switchDualDialSlot("/WATCH5", `Charging speed (${fmt.rateTxt}) → /WATCH5 Pastel Green`);
+        requestOrQueueDualSwitch("/WATCH5", `Charging speed (${fmt.rateTxt}) → /WATCH5 Mono Green`);
         return;
       }
       if (state.batRate.mode === "draining" && state.dualChargeTarget !== "/WATCH4") {
-        switchDualDialSlot("/WATCH4", `Draining speed (${fmt.rateTxt}) → /WATCH4 Blue Alert`);
+        requestOrQueueDualSwitch("/WATCH4", `Draining speed (${fmt.rateTxt}) → /WATCH4 Blue Alert`);
         return;
       }
     }
     updateDualChargeBadge(state.dualChargeTarget, on
       ? (state.dualChargeRule
-        ? `Auto-Switch ON (5s poll, rule: ${state.dualChargeRule.label} + ±1% speed)`
-        : "Auto-Switch ON (5s poll, +%/hr → /WATCH5 Green, -%/hr → /WATCH4 Blue)")
+        ? `Auto-Switch ON (5s poll, rule: ${state.dualChargeRule.label}, 20s cooldown)`
+        : "Auto-Switch ON (5s poll, +%/hr → /WATCH5 Mono Green, -%/hr → /WATCH4 Blue)")
       : "Auto-Switch paused.");
   });
 
   document.getElementById("btnDualSwapWatch4").addEventListener("click", async () => {
-    state.dualChargeTarget = "";
-    await switchDualDialSlot("/WATCH4", "Manual switch → /WATCH4 (Blue Alert)");
+    await switchDualDialSlot("/WATCH4", "Manual switch → /WATCH4 (Blue Alert)", { force: true });
   });
 
   document.getElementById("btnDualSwapWatch5").addEventListener("click", async () => {
-    state.dualChargeTarget = "";
-    await switchDualDialSlot("/WATCH5", "Manual switch → /WATCH5 (Pastel Green #60F090)");
+    await switchDualDialSlot("/WATCH5", "Manual switch → /WATCH5 (Mono Green #60F090)", { force: true });
+  });
+
+  document.getElementById("btnDualSyncActive")?.addEventListener("click", async () => {
+    await syncDualActiveSlot({ quiet: false });
+  });
+
+  document.getElementById("btnDualClearRule")?.addEventListener("click", () => {
+    state.dualChargeRule = null;
+    state.dualChargePendingSwitch = null;
+    persistDualChargeState();
+    updateDualChargeBadge(state.dualChargeTarget, "Cleared saved TLV rule; falling back to ±1% battery trend/speed.");
+    debugLog("INFO", "DUAL_CHG", "Cleared saved TLV charging rule");
   });
 
   document.getElementById("btnDualSnapUnplugged").addEventListener("click", async () => {
@@ -6325,10 +6502,12 @@ python -m boat_lab serve --port 8765</pre>
         debugLog("INFO", "DUAL_CHG", stat.textContent);
         return;
       }
-      // Prefer a single-bit/flag non-percentage change (skip tlvType 0x01[0] or 0x00[0] if another byte flipped)
-      const picked = diffs.find((d) => !(d.tlvType <= 1 && d.byteIdx === 0)) || diffs[0];
+      // Prefer a real flag byte: skip battery % (op=0x03 tlv=0x01[0]) and volatile RTC clock bytes (op=0x07 tlv=0x00)
+      const isVolatile = (d) => (d.op === 0x03 && d.tlvType === 0x01 && d.byteIdx === 0) || (d.op === 0x07 && d.tlvType === 0x00);
+      const picked = diffs.find((d) => !isVolatile(d)) || diffs[0];
       state.dualChargeRule = picked;
-      stat.textContent = `Detected plug-in flag! ${picked.label} (plus ${diffs.length - 1} other byte(s)) — Auto-Switch bound!`;
+      persistDualChargeState();
+      stat.textContent = `Saved plug-in flag! ${picked.label} (plus ${diffs.length - 1} other byte(s)) — persisted!`;
       debugLog("INFO", "DUAL_CHG", `TLV diffs: ${diffs.map((d) => d.label).join(" | ")}`);
     });
   });
@@ -6339,7 +6518,7 @@ python -m boat_lab serve --port 8765</pre>
     const btn = document.getElementById("btnRcspDeployWatch5Green");
     btn.disabled = true;
     try {
-      statEl.textContent = "Building /WATCH5 (WATCH2 · Pastel Green #60F090 1% Vernier)...";
+      statEl.textContent = "Building /WATCH5 (WATCH2 · Full Mono Green #60F090 1% Vernier)...";
       const plan = await buildResfsPlanFromCanvas("watch5", {
         barEl,
         statEl,
@@ -6350,8 +6529,10 @@ python -m boat_lab serve --port 8765</pre>
       const bin = base64ToUint8Array(plan.resfs_b64);
       const res = await uploadFileViaRcspSection13("/WATCH5", bin, { deleteFirst: true, activateAfter: true });
       state.dualChargeTarget = "/WATCH5";
-      updateDualChargeBadge("/WATCH5", `Deployed /WATCH5 Green (${plan.resfs_size}B, crc=${plan.resfs_crc16_hex})`);
-      statEl.textContent = `/WATCH5 Green: ${res.chkTxt}${res.selTxt}`;
+      state.dualChargeLastSwitchMs = Date.now();
+      persistDualChargeState();
+      updateDualChargeBadge("/WATCH5", `Deployed /WATCH5 Mono Green (${plan.resfs_size}B, crc=${plan.resfs_crc16_hex})`);
+      statEl.textContent = `/WATCH5 Mono Green: ${res.chkTxt}${res.selTxt}`;
     } catch (err) {
       statEl.textContent = `/WATCH5 deploy error: ${err.message}`;
       debugLog("ERR", "DUAL_CHG", err.message);
@@ -6366,7 +6547,7 @@ python -m boat_lab serve --port 8765</pre>
     const btn = document.getElementById("btnRcspDeployDualPair");
     btn.disabled = true;
     try {
-      statEl.textContent = "[1/2] Building & flashing /WATCH5 (Pastel Green #60F090 Vernier)...";
+      statEl.textContent = "[1/2] Building & flashing /WATCH5 (Full Mono Green #60F090 Vernier)...";
       const p5 = await buildResfsPlanFromCanvas("watch5", {
         barEl,
         statEl,
@@ -6386,8 +6567,10 @@ python -m boat_lab serve --port 8765</pre>
       });
       const r4 = await uploadFileViaRcspSection13("/WATCH4", base64ToUint8Array(p4.resfs_b64), { deleteFirst: true, activateAfter: true });
       state.dualChargeTarget = "/WATCH4";
-      updateDualChargeBadge("/WATCH4", `Dual Pair ready! Active: /WATCH4 Blue (${p4.resfs_crc16_hex}) | /WATCH5 Green (${p5.resfs_crc16_hex})`);
-      statEl.textContent = `Dual Pair ready: /WATCH5 Green + /WATCH4 Blue (${r4.chkTxt}${r4.selTxt})`;
+      state.dualChargeLastSwitchMs = Date.now();
+      persistDualChargeState();
+      updateDualChargeBadge("/WATCH4", `Dual Pair ready! Active: /WATCH4 Blue (${p4.resfs_crc16_hex}) | /WATCH5 Mono Green (${p5.resfs_crc16_hex})`);
+      statEl.textContent = `Dual Pair ready: /WATCH5 Mono Green + /WATCH4 Blue (${r4.chkTxt}${r4.selTxt})`;
     } catch (err) {
       statEl.textContent = `Dual pair error: ${err.message}`;
       debugLog("ERR", "DUAL_CHG", err.message);
@@ -6604,9 +6787,10 @@ python -m boat_lab serve --port 8765</pre>
         if (op === 0x03 && !isCmd && status === 0) {
           category = "device";
           const tlvs03 = parseRcspTlvQuick(payload);
-          evaluateDualChargeSignals({ op: 0x03, tlvs: tlvs03 });
+          let rcspBatNum = null;
           for (const t of tlvs03) {
             if (t.type === 0x01 && t.val.length) {
+              rcspBatNum = t.val[0];
               fields["watch.battery_pct"] = `${t.val[0]}%`;
               summary += ` bat=${t.val[0]}%`;
             } else if (t.type === 0x0c && t.val.length) {
@@ -6617,12 +6801,13 @@ python -m boat_lab serve --port 8765</pre>
               fields["device.mac"] = Array.from(mb, (x) => x.toString(16).toUpperCase().padStart(2, "0")).join(":");
             }
           }
+          evaluateDualChargeSignals({ batNum: rcspBatNum, op: 0x03, tlvs: tlvs03 });
         } else if (op === 0x07) {
           category = "clock";
           if (!isCmd && status === 0 && payload.length >= 2) {
             let tlvs = parseRcspTlvQuick(payload);
             if (!tlvs.length && payload.length >= 3) tlvs = parseRcspTlvQuick(payload.subarray(1));
-            evaluateDualChargeSignals({ op: 0x07, tlvs });
+            evaluateDualChargeSignals({ op: 0x07, func: state.dualChargeLast07Func, tlvs });
             for (const t of tlvs) {
               const rtc = t.type === 0x00 ? parseRcspRtcBytesQuick(t.val) : null;
               if (rtc) {
@@ -7402,6 +7587,38 @@ python -m boat_lab serve --port 8765</pre>
     }
     const tch = localStorage.getItem("boat_lab_tel_custom_hex");
     if (tch !== null) document.getElementById("telCustomTimeHex").value = tch;
+    const dRule = localStorage.getItem("boat_lab_dual_rule");
+    if (dRule) {
+      const parsedRule = JSON.parse(dRule);
+      if (parsedRule && Number.isInteger(parsedRule.op) && Number.isInteger(parsedRule.tlvType)) {
+        state.dualChargeRule = parsedRule;
+      }
+    }
+    const dTarget = localStorage.getItem("boat_lab_dual_target");
+    if (dTarget) state.dualChargeTarget = dTarget;
+    const dAuto = localStorage.getItem("boat_lab_dual_auto");
+    if (dAuto === "1") {
+      const chk = document.getElementById("chkDualChargeAuto");
+      if (chk) chk.checked = true;
+      syncDualChargePollTimer();
+    }
+    if (state.dualChargeTarget || state.dualChargeRule) {
+      updateDualChargeBadge(
+        state.dualChargeTarget,
+        state.dualChargeRule
+          ? `Restored rule: ${state.dualChargeRule.label}${state.dualChargeTarget ? ` (slot: ${state.dualChargeTarget})` : ""}`
+          : `Restored slot: ${state.dualChargeTarget}`,
+      );
+    }
+    const wPal = localStorage.getItem("boat_lab_wf_palette");
+    if (wPal === "green_charge" || wPal === "blue_alert") {
+      const palEl = document.getElementById("wfBezelPalette");
+      const accEl = document.getElementById("wfAccentColor");
+      const ringEl = document.getElementById("wfRingMode");
+      if (palEl) palEl.value = wPal;
+      if (accEl) accEl.value = wPal === "green_charge" ? "#60f090" : "#00ccff";
+      if (ringEl) ringEl.value = wPal === "green_charge" ? "charging" : "battery";
+    }
   } catch (_e) {}
   document.getElementById("chkAutoInitBle").addEventListener("change", () => {
     try { localStorage.setItem("boat_lab_auto_init", document.getElementById("chkAutoInitBle").checked ? "1" : "0"); } catch (_e) {}
