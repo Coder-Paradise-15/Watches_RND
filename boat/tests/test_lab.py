@@ -2589,6 +2589,10 @@ class TestRcspProtocol(unittest.TestCase):
         self.assertIn("dualChargeCooldownMs", html)
         self.assertIn("evaluateDualChargeSignals({ batNum: rcspBatNum, op: 0x03, tlvs: tlvs03 })", html)
         self.assertIn("evaluateDualChargeSignals({ op: 0x07, func: state.dualChargeLast07Func, tlvs })", html)
+        self.assertIn("dualChargeDeploying", html)
+        self.assertIn("Charging → /WATCH3 Mono Green", html)
+        self.assertIn("const nonVolatile = diffs.filter((d) => !isVolatile(d));", html)
+        self.assertIn("WATCH([3-9]|[1-9]\\d+)", html)
         # 3. Full Charging Mono Green (#60F090) theme tokens + quick toggle + % chips
         self.assertIn("const isMonoGreen = (opts.bezelPalette || \"blue_alert\") === \"green_charge\";", html)
         self.assertIn("btnWfQuickBlue", html)

@@ -1423,6 +1423,7 @@ python -m boat_lab serve --port 8765</pre>
     dualChargeRule: null,
     dualChargePollTimer: null,
     dualChargeSwitchBusy: false,
+    dualChargeDeploying: false,
     dualChargePendingSwitch: null,
     dualChargeLastSwitchMs: 0,
     dualChargeCooldownMs: 20000,
@@ -5422,8 +5423,8 @@ python -m boat_lab serve --port 8765</pre>
     let p = String(rawPath || "").trim().toUpperCase();
     if (!p.startsWith("/")) p = "/" + p;
     const base = p.slice(1);
-    if (!/^WATCH([4-9]|[1-9]\d+)?$/.test(base)) {
-      throw new Error(`Blocked path ${p}: only /WATCH4, /WATCH5.. allowed (factory /WATCH../WATCH3 protected)`);
+    if (!/^WATCH([3-9]|[1-9]\d+)$/.test(base)) {
+      throw new Error(`Blocked path ${p}: only /WATCH3, /WATCH4, /WATCH5.. allowed (factory /WATCH../WATCH2 protected)`);
     }
     return { path: p, baseName: base };
   }
@@ -6181,8 +6182,8 @@ python -m boat_lab serve --port 8765</pre>
     const badge = document.getElementById("dualChargeStateBadge");
     const stat = document.getElementById("dualChargeAutoStatus");
     if (badge) {
-      if (targetPath === "/WATCH5") {
-        badge.textContent = "Charging → /WATCH5 Mono Green";
+      if (targetPath === "/WATCH3") {
+        badge.textContent = "Charging → /WATCH3 Mono Green";
         badge.className = "badge ok";
       } else if (targetPath === "/WATCH4") {
         badge.textContent = "Discharging → /WATCH4 Blue";
@@ -6201,6 +6202,7 @@ python -m boat_lab serve --port 8765</pre>
 
   function requestOrQueueDualSwitch(targetPath, reasonText, { force = false } = {}) {
     if (!targetPath) return false;
+    if (state.dualChargeDeploying && !force) return false;
     const now = Date.now();
     if (!force) {
       if (state.dualChargeTarget === targetPath) return false;
@@ -6225,7 +6227,7 @@ python -m boat_lab serve --port 8765</pre>
   function flushPendingDualSwitch() {
     const pending = state.dualChargePendingSwitch;
     if (!pending) return;
-    if (state.rcspActionBusy || state.dualChargeSwitchBusy || state.rcspBulkTransfer || state.wfUploading) return;
+    if (state.dualChargeDeploying || state.rcspActionBusy || state.dualChargeSwitchBusy || state.rcspBulkTransfer || state.wfUploading) return;
     state.dualChargePendingSwitch = null;
     if (!pending.force && pending.targetPath === state.dualChargeTarget) return;
     void switchDualDialSlot(pending.targetPath, pending.reasonText, { force: pending.force });
@@ -6363,10 +6365,10 @@ python -m boat_lab serve --port 8765</pre>
         if (t.type === rule.tlvType && t.val.length > rule.byteIdx && (!rule.valLen || t.val.length <= rule.valLen + 1)) {
           const curVal = t.val[rule.byteIdx];
           if (curVal === rule.pluggedVal) {
-            if (autoOn && state.dualChargeTarget !== "/WATCH5") {
-              requestOrQueueDualSwitch("/WATCH5", `TLV trigger (${rule.label}) → /WATCH5 Mono Green`);
+            if (autoOn && state.dualChargeTarget !== "/WATCH3") {
+              requestOrQueueDualSwitch("/WATCH3", `TLV trigger (${rule.label}) → /WATCH3 Mono Green`);
             } else {
-              updateDualChargeBadge(state.dualChargeTarget || "/WATCH5", `TLV indicates CHARGING (${rule.label})`);
+              updateDualChargeBadge(state.dualChargeTarget || "/WATCH3", `TLV indicates CHARGING (${rule.label})`);
             }
             return;
           }
@@ -6387,13 +6389,13 @@ python -m boat_lab serve --port 8765</pre>
       state.dualChargeLastPct = batNum;
       const fmt = formatBatRateCompact(state.batRate);
       if (autoOn && !rule && prev !== null && batNum !== prev) {
-        if (batNum > prev && state.dualChargeTarget !== "/WATCH5") {
-          requestOrQueueDualSwitch("/WATCH5", `Charging detected (${prev}%→${batNum}%, ${fmt.rateTxt}) → /WATCH5 Mono Green`);
+        if (batNum > prev && state.dualChargeTarget !== "/WATCH3") {
+          requestOrQueueDualSwitch("/WATCH3", `Charging detected (${prev}%→${batNum}%, ${fmt.rateTxt}) → /WATCH3 Mono Green`);
         } else if (batNum < prev && state.dualChargeTarget !== "/WATCH4") {
           requestOrQueueDualSwitch("/WATCH4", `Draining detected (${prev}%→${batNum}%, ${fmt.rateTxt}) → /WATCH4 Blue Alert`);
         }
-      } else if (autoOn && !rule && state.batRate.mode === "charging" && state.dualChargeTarget !== "/WATCH5") {
-        requestOrQueueDualSwitch("/WATCH5", `Charging speed (${fmt.rateTxt}) → /WATCH5 Mono Green`);
+      } else if (autoOn && !rule && state.batRate.mode === "charging" && state.dualChargeTarget !== "/WATCH3") {
+        requestOrQueueDualSwitch("/WATCH3", `Charging speed (${fmt.rateTxt}) → /WATCH3 Mono Green`);
       } else if (autoOn && !rule && state.batRate.mode === "draining" && state.dualChargeTarget !== "/WATCH4") {
         requestOrQueueDualSwitch("/WATCH4", `Draining speed (${fmt.rateTxt}) → /WATCH4 Blue Alert`);
       }
@@ -6414,7 +6416,7 @@ python -m boat_lab serve --port 8765</pre>
         return;
       }
       if (!isGattConnected() || !state.rcspRx || !state.rcspTx) return;
-      if (state.rcspBulkTransfer || state.wfUploading || state.rcspActionBusy || state.dualChargeSwitchBusy) return;
+      if (state.dualChargeDeploying || state.rcspBulkTransfer || state.wfUploading || state.rcspActionBusy || state.dualChargeSwitchBusy) return;
       if (isAudioSafeMode() && document.visibilityState === "hidden") return;
       state.rcspActionBusy = true;
       try {
@@ -6444,8 +6446,8 @@ python -m boat_lab serve --port 8765</pre>
       if (isGattConnected() && !state.dualChargeTarget) {
         await syncDualActiveSlot({ quiet: true });
       }
-      if (state.batRate.mode === "charging" && state.dualChargeTarget !== "/WATCH5") {
-        requestOrQueueDualSwitch("/WATCH5", `Charging speed (${fmt.rateTxt}) → /WATCH5 Mono Green`);
+      if (state.batRate.mode === "charging" && state.dualChargeTarget !== "/WATCH3") {
+        requestOrQueueDualSwitch("/WATCH3", `Charging speed (${fmt.rateTxt}) → /WATCH3 Mono Green`);
         return;
       }
       if (state.batRate.mode === "draining" && state.dualChargeTarget !== "/WATCH4") {
@@ -6456,16 +6458,18 @@ python -m boat_lab serve --port 8765</pre>
     updateDualChargeBadge(state.dualChargeTarget, on
       ? (state.dualChargeRule
         ? `Auto-Switch ON (5s poll, rule: ${state.dualChargeRule.label}, 20s cooldown)`
-        : "Auto-Switch ON (5s poll, +%/hr → /WATCH5 Mono Green, -%/hr → /WATCH4 Blue)")
+        : "Auto-Switch ON (5s poll, +%/hr → /WATCH3 Mono Green, -%/hr → /WATCH4 Blue)")
       : "Auto-Switch paused.");
   });
 
   document.getElementById("btnDualSwapWatch4").addEventListener("click", async () => {
+    state.dualChargePendingSwitch = null;
     await switchDualDialSlot("/WATCH4", "Manual switch → /WATCH4 (Blue Alert)", { force: true });
   });
 
   document.getElementById("btnDualSwapWatch5").addEventListener("click", async () => {
-    await switchDualDialSlot("/WATCH5", "Manual switch → /WATCH5 (Mono Green #60F090)", { force: true });
+    state.dualChargePendingSwitch = null;
+    await switchDualDialSlot("/WATCH3", "Manual switch → /WATCH3 (Mono Green #60F090)", { force: true });
   });
 
   document.getElementById("btnDualSyncActive")?.addEventListener("click", async () => {
@@ -6504,7 +6508,13 @@ python -m boat_lab serve --port 8765</pre>
       }
       // Prefer a real flag byte: skip battery % (op=0x03 tlv=0x01[0]) and volatile RTC clock bytes (op=0x07 tlv=0x00)
       const isVolatile = (d) => (d.op === 0x03 && d.tlvType === 0x01 && d.byteIdx === 0) || (d.op === 0x07 && d.tlvType === 0x00);
-      const picked = diffs.find((d) => !isVolatile(d)) || diffs[0];
+      const nonVolatile = diffs.filter((d) => !isVolatile(d));
+      if (!nonVolatile.length) {
+        stat.textContent = `Only volatile bytes changed (${diffs.map((d) => d.label).join(", ")}) — no charging flag in 0x03/0x07; using ±1% battery trend/speed.`;
+        debugLog("INFO", "DUAL_CHG", stat.textContent);
+        return;
+      }
+      const picked = nonVolatile[0];
       state.dualChargeRule = picked;
       persistDualChargeState();
       stat.textContent = `Saved plug-in flag! ${picked.label} (plus ${diffs.length - 1} other byte(s)) — persisted!`;
@@ -6517,9 +6527,11 @@ python -m boat_lab serve --port 8765</pre>
     const barEl = document.getElementById("rcspUploadBar");
     const btn = document.getElementById("btnRcspDeployWatch5Green");
     btn.disabled = true;
+    state.dualChargeDeploying = true;
+    state.dualChargePendingSwitch = null;
     try {
-      statEl.textContent = "Building /WATCH5 (WATCH2 · Full Mono Green #60F090 1% Vernier)...";
-      const plan = await buildResfsPlanFromCanvas("watch5", {
+      statEl.textContent = "Building /WATCH3 (WATCH2 · Full Mono Green #60F090 1% Vernier)...";
+      const plan = await buildResfsPlanFromCanvas("watch3", {
         barEl,
         statEl,
         templateOverride: "WATCH2.bin",
@@ -6527,16 +6539,17 @@ python -m boat_lab serve --port 8765</pre>
         paletteOverride: "green_charge",
       });
       const bin = base64ToUint8Array(plan.resfs_b64);
-      const res = await uploadFileViaRcspSection13("/WATCH5", bin, { deleteFirst: true, activateAfter: true });
-      state.dualChargeTarget = "/WATCH5";
+      const res = await uploadFileViaRcspSection13("/WATCH3", bin, { deleteFirst: true, activateAfter: true });
+      state.dualChargeTarget = "/WATCH3";
       state.dualChargeLastSwitchMs = Date.now();
       persistDualChargeState();
-      updateDualChargeBadge("/WATCH5", `Deployed /WATCH5 Mono Green (${plan.resfs_size}B, crc=${plan.resfs_crc16_hex})`);
-      statEl.textContent = `/WATCH5 Mono Green: ${res.chkTxt}${res.selTxt}`;
+      updateDualChargeBadge("/WATCH3", `Deployed /WATCH3 Mono Green (${plan.resfs_size}B, crc=${plan.resfs_crc16_hex})`);
+      statEl.textContent = `/WATCH3 Mono Green: ${res.chkTxt}${res.selTxt}`;
     } catch (err) {
-      statEl.textContent = `/WATCH5 deploy error: ${err.message}`;
+      statEl.textContent = `/WATCH3 deploy error: ${err.message}`;
       debugLog("ERR", "DUAL_CHG", err.message);
     } finally {
+      state.dualChargeDeploying = false;
       btn.disabled = false;
     }
   });
@@ -6546,16 +6559,18 @@ python -m boat_lab serve --port 8765</pre>
     const barEl = document.getElementById("rcspUploadBar");
     const btn = document.getElementById("btnRcspDeployDualPair");
     btn.disabled = true;
+    state.dualChargeDeploying = true;
+    state.dualChargePendingSwitch = null;
     try {
-      statEl.textContent = "[1/2] Building & flashing /WATCH5 (Full Mono Green #60F090 Vernier)...";
-      const p5 = await buildResfsPlanFromCanvas("watch5", {
+      statEl.textContent = "[1/2] Building & flashing /WATCH3 (Full Mono Green #60F090 Vernier)...";
+      const p3 = await buildResfsPlanFromCanvas("watch3", {
         barEl,
         statEl,
         templateOverride: "WATCH2.bin",
         animModeOverride: "watch2_1pct_vernier",
         paletteOverride: "green_charge",
       });
-      await uploadFileViaRcspSection13("/WATCH5", base64ToUint8Array(p5.resfs_b64), { deleteFirst: true, activateAfter: false });
+      await uploadFileViaRcspSection13("/WATCH3", base64ToUint8Array(p3.resfs_b64), { deleteFirst: true, activateAfter: false });
 
       statEl.textContent = "[2/2] Building & flashing /WATCH4 (Blue Alert Vernier)...";
       const p4 = await buildResfsPlanFromCanvas("watch4", {
@@ -6569,12 +6584,13 @@ python -m boat_lab serve --port 8765</pre>
       state.dualChargeTarget = "/WATCH4";
       state.dualChargeLastSwitchMs = Date.now();
       persistDualChargeState();
-      updateDualChargeBadge("/WATCH4", `Dual Pair ready! Active: /WATCH4 Blue (${p4.resfs_crc16_hex}) | /WATCH5 Mono Green (${p5.resfs_crc16_hex})`);
-      statEl.textContent = `Dual Pair ready: /WATCH5 Mono Green + /WATCH4 Blue (${r4.chkTxt}${r4.selTxt})`;
+      updateDualChargeBadge("/WATCH4", `Dual Pair ready! Active: /WATCH4 Blue (${p4.resfs_crc16_hex}) | /WATCH3 Mono Green (${p3.resfs_crc16_hex})`);
+      statEl.textContent = `Dual Pair ready: /WATCH3 Mono Green + /WATCH4 Blue (${r4.chkTxt}${r4.selTxt})`;
     } catch (err) {
       statEl.textContent = `Dual pair error: ${err.message}`;
       debugLog("ERR", "DUAL_CHG", err.message);
     } finally {
+      state.dualChargeDeploying = false;
       btn.disabled = false;
     }
   });
